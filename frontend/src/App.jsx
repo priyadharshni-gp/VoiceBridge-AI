@@ -1,3 +1,4 @@
+
 import { useState, useEffect, useRef } from "react";
 import "./App.css";
 
@@ -49,10 +50,20 @@ function App() {
   const [isDocumentSending, setIsDocumentSending] = useState(false);
   const [documentError, setDocumentError] = useState("");
 
+  // Complaint letter states
+  const [showComplaintSection, setShowComplaintSection] = useState(false);
+  const [complaintText, setComplaintText] = useState("");
+  const [complaintReply, setComplaintReply] = useState("");
+  const [complaintHistory, setComplaintHistory] = useState([]);
+  const [isComplaintSending, setIsComplaintSending] = useState(false);
+  const [isComplaintListening, setIsComplaintListening] = useState(false);
+  const [complaintError, setComplaintError] = useState("");
+
   // Microphone references
   const recognitionRef = useRef(null);
   const audioRef = useRef(null);
   const fileInputRef = useRef(null);
+  const complaintRecognitionRef = useRef(null);
 
   const shouldListenRef = useRef(false);
   const finishRequestedRef = useRef(false);
@@ -83,6 +94,10 @@ function App() {
       if (recognitionRef.current) {
         recognitionRef.current.onend = null;
         recognitionRef.current.stop();
+      }
+
+      if (complaintRecognitionRef.current) {
+        complaintRecognitionRef.current.stop();
       }
 
       window.speechSynthesis.cancel();
@@ -152,7 +167,6 @@ function App() {
 
         setIsSpeaking(true);
         await audio.play();
-
       } else {
         // Browser speech for English and Hindi
         const speech = new SpeechSynthesisUtterance(text);
@@ -177,7 +191,9 @@ function App() {
       setIsSpeaking(false);
       setError(err.message || "Unable to generate speech.");
     }
-  };  // Send message with previous conversation history
+  };
+
+  // Send message with previous conversation history
   const sendMessage = async (message) => {
     if (!message.trim()) {
       setError("No speech was detected. Please try again.");
@@ -190,7 +206,6 @@ function App() {
     setError("");
 
     try {
-      // Read the previous conversation before adding the new message
       const previousHistory = conversationHistoryRef.current;
 
       const response = await fetch(
@@ -216,23 +231,15 @@ function App() {
         );
       }
 
-      // Save both the user's message and AI reply
       const updatedHistory = [
         ...previousHistory,
-        {
-          role: "user",
-          content: message,
-        },
-        {
-          role: "assistant",
-          content: data.reply,
-        },
+        { role: "user", content: message },
+        { role: "assistant", content: data.reply },
       ].slice(-20);
 
       conversationHistoryRef.current = updatedHistory;
       setConversationHistory(updatedHistory);
 
-      // Create or update the saved conversation in localStorage.
       const conversationId =
         activeConversationId || `conversation-${Date.now()}`;
 
@@ -276,15 +283,15 @@ function App() {
       });
 
       setReply(data.reply);
-
       await speakResponse(data.reply);
-
     } catch (err) {
       setError(err.message || "Something went wrong.");
     } finally {
       setIsSending(false);
     }
-  };  // Start or restart a speech recognition session
+  };
+
+  // Start or restart a speech recognition session
   const startRecognitionSession = () => {
     if (!shouldListenRef.current) return;
 
@@ -300,7 +307,6 @@ function App() {
     }
 
     const recognition = new SpeechRecognition();
-
     recognitionRef.current = recognition;
 
     recognition.lang = language;
@@ -353,14 +359,13 @@ function App() {
 
       shouldListenRef.current = false;
       finishRequestedRef.current = false;
-
       setIsListening(false);
 
-      setError(
-        "Voice recognition error: " + event.error
-      );
+      setError("Voice recognition error: " + event.error);
     };
 
+    // IMPORTANT: The extra closing brace that caused your error
+    // has been removed. This function now closes correctly.
     recognition.onend = () => {
       if (recognitionRef.current === recognition) {
         recognitionRef.current = null;
@@ -368,9 +373,7 @@ function App() {
 
       interimTranscriptRef.current = "";
 
-      setTranscript(
-        finalTranscriptRef.current.trim()
-      );
+      setTranscript(finalTranscriptRef.current.trim());
 
       if (shouldListenRef.current) {
         restartTimerRef.current = setTimeout(() => {
@@ -420,7 +423,6 @@ function App() {
     finishRequestedRef.current = false;
 
     stopSpeech();
-
     startRecognitionSession();
   };
 
@@ -468,7 +470,7 @@ function App() {
     setError("");
   };
 
-  // Start a fresh conversation without deleting older saved conversations.
+  // Start a fresh conversation
   const startNewConversation = () => {
     stopSpeech();
 
@@ -486,7 +488,7 @@ function App() {
     setIsListening(false);
   };
 
-  // Open an older conversation from browser storage.
+  // Open an older conversation
   const openSavedConversation = (conversation) => {
     stopSpeech();
 
@@ -502,7 +504,7 @@ function App() {
     setError("");
   };
 
-  // Delete one saved conversation.
+  // Delete one saved conversation
   const deleteSavedConversation = (conversationId) => {
     const remainingConversations = savedConversations.filter(
       (conversation) => conversation.id !== conversationId
@@ -526,7 +528,9 @@ function App() {
       setActiveConversationId(null);
       setReply("");
     }
-  };  // Select document
+  };
+
+  // Select document
   const handleFileChange = (event) => {
     const file = event.target.files[0];
 
@@ -542,18 +546,14 @@ function App() {
     ];
 
     if (!allowedTypes.includes(file.type)) {
-      setDocumentError(
-        "Please select a PDF, JPG or PNG file."
-      );
+      setDocumentError("Please select a PDF, JPG or PNG file.");
       event.target.value = "";
       setSelectedFile(null);
       return;
     }
 
     if (file.size > 10 * 1024 * 1024) {
-      setDocumentError(
-        "File size must not exceed 10 MB."
-      );
+      setDocumentError("File size must not exceed 10 MB.");
       event.target.value = "";
       setSelectedFile(null);
       return;
@@ -579,13 +579,11 @@ function App() {
       const formData = new FormData();
 
       formData.append("file", selectedFile);
-
       formData.append(
         "question",
         documentQuestion.trim() ||
           "Please explain this document in simple language."
       );
-
       formData.append("language", language);
 
       const response = await fetch(
@@ -605,9 +603,7 @@ function App() {
       }
 
       setDocumentAnswer(data.answer);
-
       await speakResponse(data.answer);
-
     } catch (err) {
       setDocumentError(
         err.message || "Document processing failed."
@@ -629,9 +625,181 @@ function App() {
     }
   };
 
+  // Open the complaint letter workspace
+  const openComplaintSection = () => {
+    setShowComplaintSection(true);
+    setComplaintError("");
+
+    setTimeout(() => {
+      document.getElementById("complaint-section")?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 0);
+  };
+
+  // Capture complaint details using the browser microphone
+  const startComplaintVoiceInput = () => {
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setComplaintError(
+        "Speech recognition is not supported in this browser. Please type your details instead."
+      );
+      return;
+    }
+
+    if (complaintRecognitionRef.current) {
+      complaintRecognitionRef.current.stop();
+      complaintRecognitionRef.current = null;
+    }
+
+    setComplaintError("");
+
+    const recognition = new SpeechRecognition();
+    complaintRecognitionRef.current = recognition;
+
+    recognition.lang = language;
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => setIsComplaintListening(true);
+
+    recognition.onresult = (event) => {
+      let spokenText = "";
+
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        spokenText += event.results[i][0].transcript;
+      }
+
+      if (spokenText.trim()) {
+        setComplaintText((previous) =>
+          previous.trim()
+            ? `${previous.trim()} ${spokenText.trim()}`
+            : spokenText.trim()
+        );
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (
+        event.error !== "no-speech" &&
+        event.error !== "aborted"
+      ) {
+        setComplaintError(
+          "Voice recognition error: " + event.error
+        );
+      }
+
+      setIsComplaintListening(false);
+    };
+
+    recognition.onend = () => {
+      setIsComplaintListening(false);
+
+      if (complaintRecognitionRef.current === recognition) {
+        complaintRecognitionRef.current = null;
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch  {
+      setIsComplaintListening(false);
+      setComplaintError(
+        "Could not start the microphone. Please try again."
+      );
+    }
+  };
+
+  // Ask the AI to prepare or continue a complaint letter
+  const createComplaint = async () => {
+    if (!complaintText.trim()) {
+      setComplaintError(
+        "Please describe your problem or answer the AI's previous question."
+      );
+      return;
+    }
+
+    stopSpeech();
+    setIsComplaintSending(true);
+    setComplaintError("");
+    setComplaintReply("");
+
+    try {
+      const response = await fetch(
+        "http://127.0.0.1:8000/complaint",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            message: complaintText.trim(),
+            language: language,
+            history: complaintHistory,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || "Unable to prepare your complaint letter."
+        );
+      }
+
+      const updatedHistory = [
+        ...complaintHistory,
+        { role: "user", content: complaintText.trim() },
+        { role: "assistant", content: data.reply },
+      ];
+
+      setComplaintHistory(updatedHistory);
+      setComplaintReply(data.reply);
+      setComplaintText("");
+
+      await speakResponse(data.reply);
+    } catch (err) {
+      setComplaintError(err.message || "Something went wrong.");
+    } finally {
+      setIsComplaintSending(false);
+    }
+  };
+
+  // Copy the generated complaint letter
+  const copyComplaint = async () => {
+    if (!complaintReply) return;
+
+    try {
+      await navigator.clipboard.writeText(complaintReply);
+      setComplaintError("Complaint text copied successfully.");
+    } catch  {
+      setComplaintError(
+        "Could not copy automatically. Please select and copy the text."
+      );
+    }
+  };
+
+  // Start a fresh complaint conversation
+  const resetComplaint = () => {
+    if (complaintRecognitionRef.current) {
+      complaintRecognitionRef.current.stop();
+      complaintRecognitionRef.current = null;
+    }
+
+    setComplaintText("");
+    setComplaintReply("");
+    setComplaintHistory([]);
+    setComplaintError("");
+    setIsComplaintListening(false);
+  };
+
   return (
     <div className="app">
-
       {/* Header */}
       <header className="header">
         <div className="logo">
@@ -645,7 +813,8 @@ function App() {
           disabled={
             isListening ||
             isSending ||
-            isDocumentSending
+            isDocumentSending ||
+            isComplaintSending
           }
         >
           {Object.entries(languageCodes).map(([name, code]) => (
@@ -657,7 +826,6 @@ function App() {
       </header>
 
       <main className="main-content">
-
         {/* Welcome section */}
         <section className="welcome">
           <p className="greeting">
@@ -692,11 +860,7 @@ function App() {
             <button
               type="button"
               onClick={startNewConversation}
-              disabled={
-                isListening ||
-                isSending ||
-                isDocumentSending
-              }
+              disabled={isListening || isSending || isDocumentSending}
               style={{
                 padding: "9px 16px",
                 border: "1px solid #C65D83",
@@ -721,11 +885,7 @@ function App() {
             <button
               className="mic-button"
               onClick={startListening}
-              disabled={
-                isListening ||
-                isSending ||
-                isDocumentSending
-              }
+              disabled={isListening || isSending || isDocumentSending}
               aria-label="Start voice recognition"
             >
               🎤
@@ -742,7 +902,6 @@ function App() {
               : "Tap the microphone and start speaking"}
           </p>
 
-          {/* Finish and cancel controls */}
           {isListening && (
             <div
               style={{
@@ -785,7 +944,9 @@ function App() {
                 ✕ Cancel
               </button>
             </div>
-          )}          {isListening && (
+          )}
+
+          {isListening && (
             <p style={{ fontSize: "13px", color: "#555" }}>
               Take your time. VoiceBridge will wait until you
               press Finish & Send.
@@ -799,24 +960,17 @@ function App() {
             </div>
           )}
 
-          {isSending && (
-            <p>Getting your response...</p>
-          )}
+          {isSending && <p>Getting your response...</p>}
 
           {reply && (
             <div className="transcript-box">
               <h3>VoiceBridge AI:</h3>
-              <p style={{ whiteSpace: "pre-wrap" }}>
-                {reply}
-              </p>
+              <p style={{ whiteSpace: "pre-wrap" }}>{reply}</p>
             </div>
           )}
 
           {isSpeaking && (
-            <button
-              className="mic-button"
-              onClick={stopSpeech}
-            >
+            <button className="mic-button" onClick={stopSpeech}>
               🔇 Stop speaking
             </button>
           )}
@@ -845,7 +999,6 @@ function App() {
             VoiceBridge AI will explain it in your language.
           </p>
 
-          {/* File upload */}
           <div
             style={{
               marginTop: "20px",
@@ -855,10 +1008,7 @@ function App() {
               textAlign: "center",
             }}
           >
-            <div style={{ fontSize: "40px" }}>
-              📁
-            </div>
-
+            <div style={{ fontSize: "40px" }}>📁</div>
             <h3>Select your document</h3>
 
             <p style={{ color: "#666" }}>
@@ -879,10 +1029,7 @@ function App() {
 
             {selectedFile && (
               <div style={{ marginTop: "15px" }}>
-                <p>
-                  <strong>Selected file:</strong>
-                </p>
-
+                <p><strong>Selected file:</strong></p>
                 <p>{selectedFile.name}</p>
 
                 <button
@@ -904,7 +1051,6 @@ function App() {
             )}
           </div>
 
-          {/* User question */}
           <div style={{ marginTop: "22px" }}>
             <label
               htmlFor="document-question"
@@ -920,9 +1066,7 @@ function App() {
             <textarea
               id="document-question"
               value={documentQuestion}
-              onChange={(e) =>
-                setDocumentQuestion(e.target.value)
-              }
+              onChange={(e) => setDocumentQuestion(e.target.value)}
               placeholder="Example: Explain this bill and tell me the last payment date."
               rows={4}
               disabled={isDocumentSending}
@@ -938,7 +1082,6 @@ function App() {
             />
           </div>
 
-          {/* Submit document */}
           <button
             onClick={understandDocument}
             disabled={
@@ -980,7 +1123,6 @@ function App() {
             </p>
           )}
 
-          {/* AI document response */}
           {documentAnswer && (
             <div
               className="transcript-box"
@@ -1011,7 +1153,272 @@ function App() {
               )}
             </div>
           )}
-        </section>        {/* Conversation History */}
+        </section>
+
+        {/* Complaint letter workspace */}
+        {showComplaintSection && (
+          <section
+            id="complaint-section"
+            style={{
+              maxWidth: "750px",
+              margin: "40px auto",
+              padding: "25px",
+              borderRadius: "16px",
+              background: "#ffffff",
+              boxShadow: "0 4px 20px rgba(0,0,0,0.08)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "12px",
+                flexWrap: "wrap",
+              }}
+            >
+              <h2 style={{ margin: 0 }}>
+                📝 Create a Complaint Letter
+              </h2>
+
+              <button
+                type="button"
+                onClick={() => setShowComplaintSection(false)}
+                style={{
+                  border: "1px solid #e7a7ba",
+                  borderRadius: "8px",
+                  padding: "8px 12px",
+                  background: "#ffffff",
+                  cursor: "pointer",
+                }}
+              >
+                Close
+              </button>
+            </div>
+
+            <p style={{ color: "#666", lineHeight: 1.6 }}>
+              Explain your problem in{" "}
+              {language === "ta-IN"
+                ? "Tamil"
+                : language === "hi-IN"
+                ? "Hindi"
+                : "English"}
+              . VoiceBridge AI can ask follow-up questions and prepare
+              a complaint letter for you to review.
+            </p>
+
+            {complaintHistory.length > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "12px",
+                  margin: "18px 0",
+                  maxHeight: "320px",
+                  overflowY: "auto",
+                }}
+              >
+                {complaintHistory.map((item, index) => (
+                  <div
+                    key={`${index}-${item.role}`}
+                    style={{
+                      alignSelf:
+                        item.role === "user" ? "flex-end" : "flex-start",
+                      maxWidth: "90%",
+                      padding: "12px 16px",
+                      borderRadius: "12px",
+                      background:
+                        item.role === "user" ? "#FADADD" : "#FCE4EC",
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    <strong>
+                      {item.role === "user" ? "You" : "VoiceBridge AI"}
+                    </strong>
+
+                    <p style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
+                      {item.content}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <label
+              htmlFor="complaint-input"
+              style={{
+                display: "block",
+                fontWeight: "600",
+                marginBottom: "8px",
+              }}
+            >
+              Describe your problem or answer the AI's question
+            </label>
+
+            <textarea
+              id="complaint-input"
+              value={complaintText}
+              onChange={(event) => setComplaintText(event.target.value)}
+              placeholder="Example: I paid my electricity bill, but the payment is not updated. I need to make a complaint."
+              rows={5}
+              disabled={isComplaintSending || isComplaintListening}
+              style={{
+                width: "100%",
+                boxSizing: "border-box",
+                padding: "13px",
+                border: "1px solid #d1d5db",
+                borderRadius: "10px",
+                resize: "vertical",
+                fontFamily: "inherit",
+              }}
+            />
+
+            <div
+              style={{
+                display: "flex",
+                gap: "10px",
+                flexWrap: "wrap",
+                marginTop: "14px",
+              }}
+            >
+              <button
+                type="button"
+                onClick={startComplaintVoiceInput}
+                disabled={isComplaintSending || isComplaintListening}
+                style={{
+                  flex: "1",
+                  minWidth: "150px",
+                  padding: "12px",
+                  border: "1px solid #C65D83",
+                  borderRadius: "10px",
+                  background: "#FFF0F5",
+                  color: "#000000",
+                  fontWeight: "600",
+                  cursor: "pointer",
+                }}
+              >
+                {isComplaintListening ? "🎙️ Listening..." : "🎤 Speak"}
+              </button>
+
+              <button
+                type="button"
+                onClick={createComplaint}
+                disabled={
+                  !complaintText.trim() ||
+                  isComplaintSending ||
+                  isComplaintListening
+                }
+                style={{
+                  flex: "2",
+                  minWidth: "180px",
+                  padding: "12px",
+                  border: "none",
+                  borderRadius: "10px",
+                  background:
+                    !complaintText.trim() ||
+                    isComplaintSending ||
+                    isComplaintListening
+                      ? "#9ca3af"
+                      : "#C65D83",
+                  color: "#ffffff",
+                  fontWeight: "600",
+                  cursor: "pointer",
+                }}
+              >
+                {isComplaintSending
+                  ? "Preparing..."
+                  : "Send to VoiceBridge ✨"}
+              </button>
+            </div>
+
+            {complaintReply && (
+              <div
+                className="transcript-box"
+                style={{ marginTop: "22px" }}
+              >
+                <h3>🤖 VoiceBridge AI</h3>
+
+                <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
+                  {complaintReply}
+                </p>
+
+                <div
+                  style={{
+                    display: "flex",
+                    gap: "10px",
+                    flexWrap: "wrap",
+                    marginTop: "12px",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={copyComplaint}
+                    style={{
+                      padding: "10px 16px",
+                      border: "none",
+                      borderRadius: "8px",
+                      background: "#C65D83",
+                      color: "#ffffff",
+                      cursor: "pointer",
+                      fontWeight: "600",
+                    }}
+                  >
+                    📋 Copy complaint
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => speakResponse(complaintReply)}
+                    style={{
+                      padding: "10px 16px",
+                      border: "1px solid #C65D83",
+                      borderRadius: "8px",
+                      background: "#ffffff",
+                      color: "#000000",
+                      cursor: "pointer",
+                      fontWeight: "600",
+                    }}
+                  >
+                    🔊 Listen again
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {complaintError && (
+              <p
+                style={{
+                  marginTop: "14px",
+                  color: complaintError.includes("copied successfully")
+                    ? "#237a45"
+                    : "#b42318",
+                }}
+              >
+                {complaintError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={resetComplaint}
+              disabled={isComplaintSending || isComplaintListening}
+              style={{
+                marginTop: "16px",
+                padding: "9px 14px",
+                border: "1px solid #e7a7ba",
+                borderRadius: "8px",
+                background: "#ffffff",
+                color: "#9f294f",
+                cursor: "pointer",
+              }}
+            >
+              Start a new complaint
+            </button>
+          </section>
+        )}
+
+        {/* Conversation History */}
         <section
           className="conversation-history"
           style={{
@@ -1131,12 +1538,14 @@ function App() {
                       flexWrap: "wrap",
                       padding: "12px",
                       borderRadius: "10px",
-                      border: activeConversationId === conversation.id
-                        ? "2px solid #C65D83"
-                        : "1px solid #f1d5df",
-                      background: activeConversationId === conversation.id
-                        ? "#FFF0F5"
-                        : "#ffffff",
+                      border:
+                        activeConversationId === conversation.id
+                          ? "2px solid #C65D83"
+                          : "1px solid #f1d5df",
+                      background:
+                        activeConversationId === conversation.id
+                          ? "#FFF0F5"
+                          : "#ffffff",
                     }}
                   >
                     <button
@@ -1195,7 +1604,6 @@ function App() {
           <h2>What would you like to do?</h2>
 
           <div className="action-container">
-
             <div className="action-card">
               <span>📄</span>
               <h3>Understand a document</h3>
@@ -1204,7 +1612,19 @@ function App() {
               </p>
             </div>
 
-            <div className="action-card">
+            <div
+              className="action-card"
+              role="button"
+              tabIndex={0}
+              onClick={openComplaintSection}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  openComplaintSection();
+                }
+              }}
+              style={{ cursor: "pointer" }}
+            >
               <span>📝</span>
               <h3>Create a complaint</h3>
               <p>
@@ -1219,10 +1639,8 @@ function App() {
                 Create a professional email using your voice.
               </p>
             </div>
-
           </div>
         </section>
-
       </main>
     </div>
   );

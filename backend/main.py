@@ -44,7 +44,7 @@ sarvam_client = SarvamAI(
 
 app = FastAPI(
     title="VoiceBridge AI",
-    version="1.2"
+    version="1.3"
 )
 
 app.add_middleware(
@@ -133,7 +133,15 @@ class ChatRequest(BaseModel):
     message: str
     language: str = "en-IN"
 
-    # Conversation memory
+    history: list[ChatHistoryMessage] = Field(
+        default_factory=list
+    )
+
+
+class ComplaintRequest(BaseModel):
+    message: str
+    language: str = "en-IN"
+
     history: list[ChatHistoryMessage] = Field(
         default_factory=list
     )
@@ -149,6 +157,7 @@ class TTSRequest(BaseModel):
 # --------------------------------------------------
 
 def get_language_name(language: str) -> str:
+
     language_name = LANGUAGE_NAMES.get(language)
 
     if not language_name:
@@ -161,6 +170,7 @@ def get_language_name(language: str) -> str:
 
 
 def is_temporary_error(error: Exception) -> bool:
+
     error_message = str(error).upper()
 
     temporary_indicators = [
@@ -192,6 +202,7 @@ def generate_chat_answer(prompt: str) -> str:
         for attempt in range(2):
 
             try:
+
                 print(
                     f"Trying chat model: {model}, "
                     f"attempt: {attempt + 1}"
@@ -226,6 +237,7 @@ def generate_chat_answer(prompt: str) -> str:
     print("All chat models failed:", last_error)
 
     if last_error:
+
         if is_temporary_error(last_error):
             raise HTTPException(
                 status_code=503,
@@ -257,6 +269,7 @@ def generate_document_answer(
         for attempt in range(2):
 
             try:
+
                 print(
                     f"Trying document model: {model}, "
                     f"attempt: {attempt + 1}"
@@ -294,6 +307,7 @@ def generate_document_answer(
     print("All document models failed:", last_error)
 
     if last_error:
+
         if is_temporary_error(last_error):
             raise HTTPException(
                 status_code=503,
@@ -318,7 +332,7 @@ def home():
 
     return {
         "message": "VoiceBridge AI backend is running!",
-        "version": "1.2"
+        "version": "1.3"
     }
 
 
@@ -354,17 +368,14 @@ def chat(request: ChatRequest):
 
     language_instruction = LANGUAGE_RULES[language_name]
 
-    # Keep only the latest 20 history messages
     recent_history = request.history[-20:]
 
-    # Convert previous conversation into readable text
     history_text = ""
 
     for item in recent_history:
 
         if item.role == "user":
             speaker = "USER"
-
         else:
             speaker = "VOICEBRIDGE AI"
 
@@ -375,7 +386,6 @@ def chat(request: ChatRequest):
     if not history_text:
         history_text = "This is the beginning of the conversation."
 
-    # Build the prompt with conversation history
     prompt = f"""
 You are VoiceBridge AI, a helpful multilingual
 voice-first everyday life assistant.
@@ -441,7 +451,125 @@ relevant details from the previous conversation.
 
 
 # --------------------------------------------------
-# 13. DOCUMENT UNDERSTANDING ROUTE
+# 13. COMPLAINT LETTER GENERATION ROUTE
+# --------------------------------------------------
+
+@app.post("/complaint")
+def create_complaint(request: ComplaintRequest):
+
+    user_message = request.message.strip()
+
+    if not user_message:
+        raise HTTPException(
+            status_code=400,
+            detail="Please describe your complaint."
+        )
+
+    language_name = get_language_name(request.language)
+
+    language_instruction = LANGUAGE_RULES[language_name]
+
+    # Keep only the latest 20 messages
+    recent_history = request.history[-20:]
+
+    # Convert conversation history into readable text
+    history_text = ""
+
+    for item in recent_history:
+
+        if item.role == "user":
+            speaker = "USER"
+        else:
+            speaker = "VOICEBRIDGE AI"
+
+        history_text += (
+            f"{speaker}: {item.content}\n"
+        )
+
+    if not history_text:
+        history_text = (
+            "This is the beginning of the complaint conversation."
+        )
+
+    prompt = f"""
+You are VoiceBridge AI, a helpful complaint letter
+preparation assistant.
+
+Your task is to help the user prepare a clear,
+polite and professional complaint letter.
+
+RESPONSE LANGUAGE:
+{language_instruction}
+
+CONVERSATION HISTORY:
+
+{history_text}
+
+LATEST USER MESSAGE:
+
+{user_message}
+
+INSTRUCTIONS:
+
+1. Understand the user's complaint carefully.
+
+2. Remember all details shared earlier.
+   Never ask the user to repeat information.
+
+3. Collect important details when necessary, such as:
+
+   - What happened?
+   - Which company, department or organization
+     is the complaint about?
+   - When did the problem happen?
+   - What solution does the user want?
+
+4. Ask only ONE important follow-up question
+   at a time.
+
+5. Do not ask for unnecessary personal information.
+
+6. If enough information is available, prepare
+   a complete and professional complaint letter.
+
+7. The complaint letter should include:
+
+   - Subject
+   - Recipient or organization, if known
+   - Clear description of the problem
+   - Relevant dates or reference details, if provided
+   - Requested solution
+   - Polite closing
+
+8. Use placeholders for details that the user
+   has not provided, instead of inventing them.
+
+9. Keep the letter easy to understand and ready
+   for the user to review and edit.
+
+10. If the user is still providing information,
+    continue the conversation instead of generating
+    an incomplete letter.
+
+11. Never claim that the complaint has been sent
+    or submitted.
+
+12. Respond completely in the selected language.
+
+Now respond to the user's latest message.
+"""
+
+    answer = generate_chat_answer(prompt)
+
+    return {
+        "user_message": user_message,
+        "language": request.language,
+        "reply": answer,
+    }
+
+
+# --------------------------------------------------
+# 14. DOCUMENT UNDERSTANDING ROUTE
 # --------------------------------------------------
 
 @app.post("/document")
@@ -597,7 +725,7 @@ INSTRUCTIONS:
 
 
 # --------------------------------------------------
-# 14. SARVAM AI TEXT-TO-SPEECH
+# 15. SARVAM AI TEXT-TO-SPEECH
 # --------------------------------------------------
 
 @app.post("/speak")
@@ -634,11 +762,11 @@ def speak(request: TTSRequest):
         )
 
         response = sarvam_client.text_to_speech.convert(
-        text=text,
-        language_code=language,
-        model="bulbul:v3",
-        speaker=speaker,
-        output_audio_codec="wav",
+            text=text,
+            language_code=language,
+            model="bulbul:v3",
+            speaker=speaker,
+            output_audio_codec="wav",
         )
 
         audio_base64 = response.audios[0]
