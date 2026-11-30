@@ -634,12 +634,11 @@ def speak(request: TTSRequest):
         )
 
         response = sarvam_client.text_to_speech.convert(
-            text=text,
-            target_language_code=language,
-            language_code=language,
-            model="bulbul:v3",
-            speaker=speaker,
-            output_audio_codec="wav",
+        text=text,
+        language_code=language,
+        model="bulbul:v3",
+        speaker=speaker,
+        output_audio_codec="wav",
         )
 
         audio_base64 = response.audios[0]
