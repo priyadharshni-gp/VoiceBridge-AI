@@ -44,7 +44,7 @@ sarvam_client = SarvamAI(
 
 app = FastAPI(
     title="VoiceBridge AI",
-    version="1.3"
+    version="1.4"
 )
 
 app.add_middleware(
@@ -132,7 +132,6 @@ class ChatHistoryMessage(BaseModel):
 class ChatRequest(BaseModel):
     message: str
     language: str = "en-IN"
-
     history: list[ChatHistoryMessage] = Field(
         default_factory=list
     )
@@ -141,7 +140,14 @@ class ChatRequest(BaseModel):
 class ComplaintRequest(BaseModel):
     message: str
     language: str = "en-IN"
+    history: list[ChatHistoryMessage] = Field(
+        default_factory=list
+    )
 
+
+class EmailRequest(BaseModel):
+    message: str
+    language: str = "en-IN"
     history: list[ChatHistoryMessage] = Field(
         default_factory=list
     )
@@ -332,7 +338,7 @@ def home():
 
     return {
         "message": "VoiceBridge AI backend is running!",
-        "version": "1.3"
+        "version": "1.4"
     }
 
 
@@ -347,7 +353,6 @@ def health():
         "status": "healthy",
         "message": "VoiceBridge AI is ready"
     }
-
 
 # --------------------------------------------------
 # 12. CHAT ROUTE WITH CONVERSATION MEMORY
@@ -365,7 +370,6 @@ def chat(request: ChatRequest):
         )
 
     language_name = get_language_name(request.language)
-
     language_instruction = LANGUAGE_RULES[language_name]
 
     recent_history = request.history[-20:]
@@ -379,9 +383,7 @@ def chat(request: ChatRequest):
         else:
             speaker = "VOICEBRIDGE AI"
 
-        history_text += (
-            f"{speaker}: {item.content}\n"
-        )
+        history_text += f"{speaker}: {item.content}\n"
 
     if not history_text:
         history_text = "This is the beginning of the conversation."
@@ -398,36 +400,18 @@ RESPONSE LANGUAGE:
 
 CONVERSATION RULES:
 
-1. Remember the information shared earlier
-   in this conversation.
-
-2. Use previous messages when answering new questions.
-
-3. Do not ask the user to repeat information
-   they have already provided.
-
-4. Understand the context of the entire conversation,
-   not just the latest message.
-
-5. Ask only one useful follow-up question at a time
-   when important information is missing.
-
+1. Remember the information shared earlier.
+2. Use previous messages when answering.
+3. Never ask users to repeat information already provided.
+4. Understand the entire conversation.
+5. Ask only one useful follow-up question at a time.
 6. Use simple, friendly and natural language.
-
-7. When the user describes a problem, help them
-   understand it and suggest practical next steps.
-
-8. If the user wants a complaint letter or email,
-   collect the necessary details and prepare a
-   complete draft.
-
-9. Never claim that you submitted a complaint,
-   sent an email, made a payment or completed an
-   external action unless that action was actually
-   performed using an available integration.
-
-10. Keep your answers clear and suitable for
-    spoken conversation.
+7. Help users understand problems and suggest practical steps.
+8. If users want a complaint letter or email, collect details
+   and prepare a complete draft.
+9. Never claim to submit complaints, send emails, make payments
+   or perform external actions unless actually performed.
+10. Keep answers suitable for spoken conversation.
 
 PREVIOUS CONVERSATION:
 
@@ -437,8 +421,7 @@ LATEST USER MESSAGE:
 
 {user_message}
 
-Now respond naturally, remembering all the
-relevant details from the previous conversation.
+Respond naturally using the relevant conversation details.
 """
 
     answer = generate_chat_answer(prompt)
@@ -466,13 +449,10 @@ def create_complaint(request: ComplaintRequest):
         )
 
     language_name = get_language_name(request.language)
-
     language_instruction = LANGUAGE_RULES[language_name]
 
-    # Keep only the latest 20 messages
     recent_history = request.history[-20:]
 
-    # Convert conversation history into readable text
     history_text = ""
 
     for item in recent_history:
@@ -482,9 +462,7 @@ def create_complaint(request: ComplaintRequest):
         else:
             speaker = "VOICEBRIDGE AI"
 
-        history_text += (
-            f"{speaker}: {item.content}\n"
-        )
+        history_text += f"{speaker}: {item.content}\n"
 
     if not history_text:
         history_text = (
@@ -512,49 +490,25 @@ LATEST USER MESSAGE:
 INSTRUCTIONS:
 
 1. Understand the user's complaint carefully.
-
 2. Remember all details shared earlier.
-   Never ask the user to repeat information.
-
-3. Collect important details when necessary, such as:
-
+3. Never ask users to repeat information.
+4. Collect important details when necessary, such as:
    - What happened?
-   - Which company, department or organization
-     is the complaint about?
+   - Which company or department is involved?
    - When did the problem happen?
    - What solution does the user want?
-
-4. Ask only ONE important follow-up question
-   at a time.
-
-5. Do not ask for unnecessary personal information.
-
-6. If enough information is available, prepare
-   a complete and professional complaint letter.
-
-7. The complaint letter should include:
-
-   - Subject
-   - Recipient or organization, if known
-   - Clear description of the problem
-   - Relevant dates or reference details, if provided
-   - Requested solution
-   - Polite closing
-
-8. Use placeholders for details that the user
-   has not provided, instead of inventing them.
-
-9. Keep the letter easy to understand and ready
-   for the user to review and edit.
-
-10. If the user is still providing information,
-    continue the conversation instead of generating
-    an incomplete letter.
-
-11. Never claim that the complaint has been sent
-    or submitted.
-
-12. Respond completely in the selected language.
+5. Ask only ONE important follow-up question at a time.
+6. Do not ask for unnecessary personal information.
+7. If enough information is available, prepare a complete
+   and professional complaint letter.
+8. Include a subject, recipient, problem description,
+   relevant details, requested solution and polite closing.
+9. Use placeholders for missing details.
+10. Keep the letter easy to understand and ready to review.
+11. If the user is still providing information, continue
+    asking questions instead of generating an incomplete letter.
+12. Never claim that the complaint has been sent or submitted.
+13. Respond completely in the selected language.
 
 Now respond to the user's latest message.
 """
@@ -569,7 +523,132 @@ Now respond to the user's latest message.
 
 
 # --------------------------------------------------
-# 14. DOCUMENT UNDERSTANDING ROUTE
+# 14. EMAIL DRAFT GENERATION ROUTE
+# --------------------------------------------------
+
+@app.post("/email")
+def create_email(request: EmailRequest):
+
+    user_message = request.message.strip()
+
+    if not user_message:
+        raise HTTPException(
+            status_code=400,
+            detail="Please describe the email you want to write."
+        )
+
+    language_name = get_language_name(request.language)
+    language_instruction = LANGUAGE_RULES[language_name]
+
+    # Keep only the latest 20 conversation messages
+    recent_history = request.history[-20:]
+
+    # Convert conversation history into readable text
+    history_text = ""
+
+    for item in recent_history:
+
+        if item.role == "user":
+            speaker = "USER"
+        else:
+            speaker = "VOICEBRIDGE AI"
+
+        history_text += f"{speaker}: {item.content}\n"
+
+    if not history_text:
+        history_text = (
+            "This is the beginning of the email conversation."
+        )
+
+    prompt = f"""
+You are VoiceBridge AI, a helpful professional email
+drafting assistant.
+
+Your task is to help users create clear, polite,
+well-structured and professional emails through
+a natural conversation.
+
+RESPONSE LANGUAGE:
+{language_instruction}
+
+CONVERSATION HISTORY:
+
+{history_text}
+
+LATEST USER MESSAGE:
+
+{user_message}
+
+INSTRUCTIONS:
+
+1. Understand what kind of email the user wants to write.
+
+2. Remember all information shared earlier in the
+   conversation. Never ask the user to repeat details.
+
+3. Collect important information when necessary, such as:
+
+   - Who is the email for?
+   - What is the purpose of the email?
+   - What information should be included?
+   - Is there a date, deadline or other important detail?
+   - What tone should the email have?
+
+4. Ask only ONE important follow-up question at a time.
+
+5. Do not ask unnecessary questions if the user has
+   already provided enough information.
+
+6. Do not request private information unless it is
+   genuinely needed for the email.
+
+7. If enough information is available, generate a
+   complete professional email draft.
+
+8. The final email must contain:
+
+   Subject: A suitable and clear email subject.
+
+   Email body:
+   - Appropriate greeting.
+   - Clear explanation of the purpose.
+   - All relevant details provided by the user.
+   - Polite closing.
+   - A sender name placeholder if the name is unknown.
+
+9. Use placeholders for missing details instead of
+   inventing names, dates, facts or contact information.
+
+10. Match the tone requested by the user. If no tone
+    is specified, use a polite and professional tone.
+
+11. Make the email easy to read, copy and edit.
+
+12. If the user is still providing information, ask
+    the next useful question instead of generating
+    an incomplete email.
+
+13. When the email is ready, clearly label the subject
+    and email body so the user can identify and copy them.
+
+14. Never claim that an email has been sent.
+
+15. Respond completely in the selected language.
+
+Now respond to the user's latest message.
+"""
+
+    answer = generate_chat_answer(prompt)
+
+    return {
+        "user_message": user_message,
+        "language": request.language,
+        "reply": answer,
+    }
+
+
+# --------------------------------------------------
+# 15. DOCUMENT UNDERSTANDING ROUTE
 # --------------------------------------------------
 
 @app.post("/document")
@@ -584,7 +663,6 @@ async def understand_document(
     language_name = get_language_name(language)
 
     filename = file.filename or "document"
-
     extension = os.path.splitext(filename)[1].lower()
 
     if extension not in ALLOWED_FILES:
@@ -633,7 +711,6 @@ async def understand_document(
 
     try:
 
-        # Save uploaded content temporarily
         with tempfile.NamedTemporaryFile(
             delete=False,
             suffix=extension
@@ -644,7 +721,6 @@ async def understand_document(
 
         print("Uploading document to Gemini...")
 
-        # Upload file to Gemini
         gemini_file = gemini_client.files.upload(
             file=temporary_path
         )
@@ -665,13 +741,13 @@ RESPONSE LANGUAGE:
 INSTRUCTIONS:
 
 1. Carefully examine the uploaded document.
-2. Explain its important information in simple language.
+2. Explain important information in simple language.
 3. Identify important dates, amounts, names and instructions.
 4. Explain difficult terms in an easy way.
-5. If the document is a bill, explain the charges and total amount.
-6. If the document is a notice, explain what the user needs to do.
-7. Do not invent information that is not visible in the document.
-8. If something is unclear or unreadable, mention that.
+5. If it is a bill, explain the charges and total amount.
+6. If it is a notice, explain what the user needs to do.
+7. Do not invent information that is not visible.
+8. Mention anything unclear or unreadable.
 9. Give a helpful and easy-to-understand response.
 10. Use the requested language consistently.
 """
@@ -703,7 +779,6 @@ INSTRUCTIONS:
 
     finally:
 
-        # Remove temporary local file
         if temporary_path and os.path.exists(temporary_path):
 
             try:
@@ -712,7 +787,6 @@ INSTRUCTIONS:
             except Exception as error:
                 print("Temporary file cleanup error:", error)
 
-        # Remove uploaded Gemini file
         if gemini_file:
 
             try:
@@ -723,9 +797,8 @@ INSTRUCTIONS:
             except Exception as error:
                 print("Gemini file cleanup error:", error)
 
-
 # --------------------------------------------------
-# 15. SARVAM AI TEXT-TO-SPEECH
+# 16. SARVAM AI TEXT-TO-SPEECH
 # --------------------------------------------------
 
 @app.post("/speak")

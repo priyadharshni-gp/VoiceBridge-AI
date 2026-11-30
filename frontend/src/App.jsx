@@ -4,7 +4,6 @@ import "./App.css";
 
 const CONVERSATION_STORAGE_KEY = "voicebridge_saved_conversations_v1";
 
-// Read previously saved conversations from this browser.
 function readSavedConversations() {
   try {
     const saved = localStorage.getItem(CONVERSATION_STORAGE_KEY);
@@ -26,7 +25,7 @@ function App() {
   const [backendMessage, setBackendMessage] = useState("Connecting...");
   const [isSpeaking, setIsSpeaking] = useState(false);
 
-  // Conversation memory and browser storage
+  // General conversation history
   const [savedConversations, setSavedConversations] = useState(
     () => readSavedConversations()
   );
@@ -50,7 +49,7 @@ function App() {
   const [isDocumentSending, setIsDocumentSending] = useState(false);
   const [documentError, setDocumentError] = useState("");
 
-  // Complaint letter states
+  // Complaint states
   const [showComplaintSection, setShowComplaintSection] = useState(false);
   const [complaintText, setComplaintText] = useState("");
   const [complaintReply, setComplaintReply] = useState("");
@@ -59,11 +58,21 @@ function App() {
   const [isComplaintListening, setIsComplaintListening] = useState(false);
   const [complaintError, setComplaintError] = useState("");
 
-  // Microphone references
+  // Email states
+  const [showEmailSection, setShowEmailSection] = useState(false);
+  const [emailText, setEmailText] = useState("");
+  const [emailReply, setEmailReply] = useState("");
+  const [emailHistory, setEmailHistory] = useState([]);
+  const [isEmailSending, setIsEmailSending] = useState(false);
+  const [isEmailListening, setIsEmailListening] = useState(false);
+  const [emailError, setEmailError] = useState("");
+
+  // Microphone and audio references
   const recognitionRef = useRef(null);
   const audioRef = useRef(null);
   const fileInputRef = useRef(null);
   const complaintRecognitionRef = useRef(null);
+  const emailRecognitionRef = useRef(null);
 
   const shouldListenRef = useRef(false);
   const finishRequestedRef = useRef(false);
@@ -77,7 +86,7 @@ function App() {
     Hindi: "hi-IN",
   };
 
-  // Connect to backend
+  // Connect to backend and clean up microphones
   useEffect(() => {
     fetch("http://127.0.0.1:8000/")
       .then((response) => response.json())
@@ -98,6 +107,10 @@ function App() {
 
       if (complaintRecognitionRef.current) {
         complaintRecognitionRef.current.stop();
+      }
+
+      if (emailRecognitionRef.current) {
+        emailRecognitionRef.current.stop();
       }
 
       window.speechSynthesis.cancel();
@@ -127,7 +140,6 @@ function App() {
 
     try {
       if (language === "ta-IN") {
-        // Sarvam AI for Tamil speech
         const audioResponse = await fetch(
           "http://127.0.0.1:8000/speak",
           {
@@ -136,7 +148,7 @@ function App() {
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              text: text,
+              text,
               language: "ta-IN",
             }),
           }
@@ -148,8 +160,8 @@ function App() {
 
         const audioBlob = await audioResponse.blob();
         const audioUrl = URL.createObjectURL(audioBlob);
-
         const audio = new Audio(audioUrl);
+
         audioRef.current = audio;
 
         audio.onended = () => {
@@ -168,7 +180,6 @@ function App() {
         setIsSpeaking(true);
         await audio.play();
       } else {
-        // Browser speech for English and Hindi
         const speech = new SpeechSynthesisUtterance(text);
 
         speech.lang = language;
@@ -193,6 +204,51 @@ function App() {
     }
   };
 
+  // Save general conversation
+  const saveGeneralConversation = (updatedHistory, message) => {
+    const conversationId =
+      activeConversationId || `conversation-${Date.now()}`;
+
+    setActiveConversationId(conversationId);
+
+    setSavedConversations((previousConversations) => {
+      const existingConversation = previousConversations.find(
+        (conversation) => conversation.id === conversationId
+      );
+
+      const updatedConversation = {
+        id: conversationId,
+        title:
+          existingConversation?.title ||
+          message.trim().slice(0, 45) ||
+          "New conversation",
+        messages: updatedHistory,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const remainingConversations = previousConversations.filter(
+        (conversation) => conversation.id !== conversationId
+      );
+
+      const allConversations = [
+        updatedConversation,
+        ...remainingConversations,
+      ].slice(0, 50);
+
+      try {
+        localStorage.setItem(
+          CONVERSATION_STORAGE_KEY,
+          JSON.stringify(allConversations)
+        );
+      } catch (storageError) {
+        console.error("Could not save conversation:", storageError);
+        setError("Conversation could not be saved in this browser.");
+      }
+
+      return allConversations;
+    });
+  };
+
   // Send message with previous conversation history
   const sendMessage = async (message) => {
     if (!message.trim()) {
@@ -208,20 +264,17 @@ function App() {
     try {
       const previousHistory = conversationHistoryRef.current;
 
-      const response = await fetch(
-        "http://127.0.0.1:8000/chat",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            message: message,
-            language: language,
-            history: previousHistory,
-          }),
-        }
-      );
+      const response = await fetch("http://127.0.0.1:8000/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          message,
+          language,
+          history: previousHistory,
+        }),
+      });
 
       const data = await response.json();
 
@@ -239,48 +292,7 @@ function App() {
 
       conversationHistoryRef.current = updatedHistory;
       setConversationHistory(updatedHistory);
-
-      const conversationId =
-        activeConversationId || `conversation-${Date.now()}`;
-
-      setActiveConversationId(conversationId);
-
-      setSavedConversations((previousConversations) => {
-        const existingConversation = previousConversations.find(
-          (conversation) => conversation.id === conversationId
-        );
-
-        const updatedConversation = {
-          id: conversationId,
-          title:
-            existingConversation?.title ||
-            message.trim().slice(0, 45) ||
-            "New conversation",
-          messages: updatedHistory,
-          updatedAt: new Date().toISOString(),
-        };
-
-        const remainingConversations = previousConversations.filter(
-          (conversation) => conversation.id !== conversationId
-        );
-
-        const allConversations = [
-          updatedConversation,
-          ...remainingConversations,
-        ].slice(0, 50);
-
-        try {
-          localStorage.setItem(
-            CONVERSATION_STORAGE_KEY,
-            JSON.stringify(allConversations)
-          );
-        } catch (storageError) {
-          console.error("Could not save conversation:", storageError);
-          setError("Conversation could not be saved in this browser.");
-        }
-
-        return allConversations;
-      });
+      saveGeneralConversation(updatedHistory, message);
 
       setReply(data.reply);
       await speakResponse(data.reply);
@@ -291,13 +303,12 @@ function App() {
     }
   };
 
-  // Start or restart a speech recognition session
+  // Start or restart general speech recognition
   const startRecognitionSession = () => {
     if (!shouldListenRef.current) return;
 
     const SpeechRecognition =
-      window.SpeechRecognition ||
-      window.webkitSpeechRecognition;
+      window.SpeechRecognition || window.webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
       shouldListenRef.current = false;
@@ -314,18 +325,12 @@ function App() {
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
-    recognition.onstart = () => {
-      setIsListening(true);
-    };
+    recognition.onstart = () => setIsListening(true);
 
     recognition.onresult = (event) => {
       let currentInterim = "";
 
-      for (
-        let i = event.resultIndex;
-        i < event.results.length;
-        i++
-      ) {
+      for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
         const spokenText = result[0].transcript;
 
@@ -338,13 +343,9 @@ function App() {
 
       interimTranscriptRef.current = currentInterim;
 
-      const completeText = (
-        finalTranscriptRef.current +
-        " " +
-        currentInterim
-      ).trim();
-
-      setTranscript(completeText);
+      setTranscript(
+        (finalTranscriptRef.current + " " + currentInterim).trim()
+      );
     };
 
     recognition.onerror = (event) => {
@@ -360,19 +361,15 @@ function App() {
       shouldListenRef.current = false;
       finishRequestedRef.current = false;
       setIsListening(false);
-
       setError("Voice recognition error: " + event.error);
     };
 
-    // IMPORTANT: The extra closing brace that caused your error
-    // has been removed. This function now closes correctly.
     recognition.onend = () => {
       if (recognitionRef.current === recognition) {
         recognitionRef.current = null;
       }
 
       interimTranscriptRef.current = "";
-
       setTranscript(finalTranscriptRef.current.trim());
 
       if (shouldListenRef.current) {
@@ -389,11 +386,7 @@ function App() {
 
       if (finishRequestedRef.current) {
         finishRequestedRef.current = false;
-
-        const completeMessage =
-          finalTranscriptRef.current.trim();
-
-        sendMessage(completeMessage);
+        sendMessage(finalTranscriptRef.current.trim());
       }
     };
 
@@ -401,16 +394,13 @@ function App() {
       recognition.start();
     } catch (err) {
       console.log("Microphone restart error:", err);
-
       shouldListenRef.current = false;
       finishRequestedRef.current = false;
-
       setIsListening(false);
       setError("Could not start microphone. Please try again.");
     }
   };
 
-  // Start microphone
   const startListening = () => {
     setError("");
     setReply("");
@@ -426,7 +416,6 @@ function App() {
     startRecognitionSession();
   };
 
-  // Finish speaking and send the complete message
   const finishListening = () => {
     if (!shouldListenRef.current) return;
 
@@ -447,7 +436,6 @@ function App() {
     }
   };
 
-  // Cancel microphone without sending anything
   const cancelListening = () => {
     shouldListenRef.current = false;
     finishRequestedRef.current = false;
@@ -470,25 +458,21 @@ function App() {
     setError("");
   };
 
-  // Start a fresh conversation
   const startNewConversation = () => {
     stopSpeech();
 
     conversationHistoryRef.current = [];
     setConversationHistory([]);
     setActiveConversationId(null);
-
     setTranscript("");
     setReply("");
     setError("");
 
     finalTranscriptRef.current = "";
     interimTranscriptRef.current = "";
-
     setIsListening(false);
   };
 
-  // Open an older conversation
   const openSavedConversation = (conversation) => {
     stopSpeech();
 
@@ -504,7 +488,6 @@ function App() {
     setError("");
   };
 
-  // Delete one saved conversation
   const deleteSavedConversation = (conversationId) => {
     const remainingConversations = savedConversations.filter(
       (conversation) => conversation.id !== conversationId
@@ -570,7 +553,6 @@ function App() {
     }
 
     stopSpeech();
-
     setIsDocumentSending(true);
     setDocumentError("");
     setDocumentAnswer("");
@@ -613,7 +595,6 @@ function App() {
     }
   };
 
-  // Remove selected document
   const removeDocument = () => {
     setSelectedFile(null);
     setDocumentAnswer("");
@@ -625,7 +606,7 @@ function App() {
     }
   };
 
-  // Open the complaint letter workspace
+  // Open complaint workspace
   const openComplaintSection = () => {
     setShowComplaintSection(true);
     setComplaintError("");
@@ -638,7 +619,7 @@ function App() {
     }, 0);
   };
 
-  // Capture complaint details using the browser microphone
+  // Complaint voice input
   const startComplaintVoiceInput = () => {
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -662,23 +643,19 @@ function App() {
 
     recognition.lang = language;
     recognition.continuous = false;
-    recognition.interimResults = true;
+    recognition.interimResults = false;
     recognition.maxAlternatives = 1;
 
     recognition.onstart = () => setIsComplaintListening(true);
 
     recognition.onresult = (event) => {
-      let spokenText = "";
+      const spokenText = event.results[0][0].transcript.trim();
 
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        spokenText += event.results[i][0].transcript;
-      }
-
-      if (spokenText.trim()) {
+      if (spokenText) {
         setComplaintText((previous) =>
           previous.trim()
-            ? `${previous.trim()} ${spokenText.trim()}`
-            : spokenText.trim()
+            ? `${previous.trim()} ${spokenText}`
+            : spokenText
         );
       }
     };
@@ -706,7 +683,7 @@ function App() {
 
     try {
       recognition.start();
-    } catch  {
+    } catch {
       setIsComplaintListening(false);
       setComplaintError(
         "Could not start the microphone. Please try again."
@@ -714,7 +691,7 @@ function App() {
     }
   };
 
-  // Ask the AI to prepare or continue a complaint letter
+  // Send complaint conversation to backend
   const createComplaint = async () => {
     if (!complaintText.trim()) {
       setComplaintError(
@@ -738,7 +715,7 @@ function App() {
           },
           body: JSON.stringify({
             message: complaintText.trim(),
-            language: language,
+            language,
             history: complaintHistory,
           }),
         }
@@ -770,21 +747,19 @@ function App() {
     }
   };
 
-  // Copy the generated complaint letter
   const copyComplaint = async () => {
     if (!complaintReply) return;
 
     try {
       await navigator.clipboard.writeText(complaintReply);
       setComplaintError("Complaint text copied successfully.");
-    } catch  {
+    } catch {
       setComplaintError(
         "Could not copy automatically. Please select and copy the text."
       );
     }
   };
 
-  // Start a fresh complaint conversation
   const resetComplaint = () => {
     if (complaintRecognitionRef.current) {
       complaintRecognitionRef.current.stop();
@@ -796,6 +771,173 @@ function App() {
     setComplaintHistory([]);
     setComplaintError("");
     setIsComplaintListening(false);
+  };
+
+  // Open email workspace
+  const openEmailSection = () => {
+    setShowEmailSection(true);
+    setEmailError("");
+
+    setTimeout(() => {
+      document.getElementById("email-section")?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 0);
+  };
+
+  // Email voice input
+  const startEmailVoiceInput = () => {
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setEmailError(
+        "Speech recognition is not supported in this browser. Please type your email instructions instead."
+      );
+      return;
+    }
+
+    if (emailRecognitionRef.current) {
+      emailRecognitionRef.current.stop();
+      emailRecognitionRef.current = null;
+    }
+
+    setEmailError("");
+
+    const recognition = new SpeechRecognition();
+    emailRecognitionRef.current = recognition;
+
+    recognition.lang = language;
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => setIsEmailListening(true);
+
+    recognition.onresult = (event) => {
+      const spokenText = event.results[0][0].transcript.trim();
+
+      if (spokenText) {
+        setEmailText((previous) =>
+          previous.trim()
+            ? `${previous.trim()} ${spokenText}`
+            : spokenText
+        );
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (
+        event.error !== "no-speech" &&
+        event.error !== "aborted"
+      ) {
+        setEmailError("Voice recognition error: " + event.error);
+      }
+
+      setIsEmailListening(false);
+    };
+
+    recognition.onend = () => {
+      setIsEmailListening(false);
+
+      if (emailRecognitionRef.current === recognition) {
+        emailRecognitionRef.current = null;
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      setIsEmailListening(false);
+      setEmailError(
+        "Could not start the microphone. Please try again."
+      );
+    }
+  };
+
+  // Send email instructions and conversation history to backend
+  const createEmail = async () => {
+    if (!emailText.trim()) {
+      setEmailError(
+        "Please describe the email you want to write or answer the AI's question."
+      );
+      return;
+    }
+
+    stopSpeech();
+    setIsEmailSending(true);
+    setEmailError("");
+    setEmailReply("");
+
+    try {
+      const response = await fetch(
+        "http://127.0.0.1:8000/email",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            message: emailText.trim(),
+            language,
+            history: emailHistory,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || "Unable to prepare your email."
+        );
+      }
+
+      const updatedHistory = [
+        ...emailHistory,
+        { role: "user", content: emailText.trim() },
+        { role: "assistant", content: data.reply },
+      ];
+
+      setEmailHistory(updatedHistory);
+      setEmailReply(data.reply);
+      setEmailText("");
+
+      await speakResponse(data.reply);
+    } catch (err) {
+      setEmailError(err.message || "Something went wrong.");
+    } finally {
+      setIsEmailSending(false);
+    }
+  };
+
+  // Copy generated email
+  const copyEmail = async () => {
+    if (!emailReply) return;
+
+    try {
+      await navigator.clipboard.writeText(emailReply);
+      setEmailError("Email copied successfully.");
+    } catch {
+      setEmailError(
+        "Could not copy automatically. Please select and copy the email."
+      );
+    }
+  };
+
+  // Start a new email conversation
+  const resetEmail = () => {
+    if (emailRecognitionRef.current) {
+      emailRecognitionRef.current.stop();
+      emailRecognitionRef.current = null;
+    }
+
+    setEmailText("");
+    setEmailReply("");
+    setEmailHistory([]);
+    setEmailError("");
+    setIsEmailListening(false);
   };
 
   return (
@@ -814,7 +956,10 @@ function App() {
             isListening ||
             isSending ||
             isDocumentSending ||
-            isComplaintSending
+            isComplaintSending ||
+            isComplaintListening ||
+            isEmailSending ||
+            isEmailListening
           }
         >
           {Object.entries(languageCodes).map(([name, code]) => (
@@ -826,25 +971,19 @@ function App() {
       </header>
 
       <main className="main-content">
+
         {/* Welcome section */}
         <section className="welcome">
-          <p className="greeting">
-            YOUR EVERYDAY VOICE ASSISTANT
-          </p>
-
+          <p className="greeting">YOUR EVERYDAY VOICE ASSISTANT</p>
           <h1>Speak naturally. Get things done.</h1>
-
           <p className="description">
             Your voice is all you need. Talk to VoiceBridge AI
             and make everyday digital tasks easier.
           </p>
-
-          <p className="language-info">
-            Backend: {backendMessage}
-          </p>
+          <p className="language-info">Backend: {backendMessage}</p>
         </section>
 
-        {/* Voice assistant */}
+        {/* Main voice assistant */}
         <section className="voice-section">
           <div
             style={{
@@ -975,9 +1114,7 @@ function App() {
             </button>
           )}
 
-          {error && (
-            <p className="error-message">{error}</p>
-          )}
+          {error && <p className="error-message">{error}</p>}
         </section>
 
         {/* Document understanding */}
@@ -993,7 +1130,6 @@ function App() {
           }}
         >
           <h2>📄 Understand a Document</h2>
-
           <p>
             Upload a bill, notice or document.
             VoiceBridge AI will explain it in your language.
@@ -1010,7 +1146,6 @@ function App() {
           >
             <div style={{ fontSize: "40px" }}>📁</div>
             <h3>Select your document</h3>
-
             <p style={{ color: "#666" }}>
               Supported formats: PDF, JPG, PNG
             </p>
@@ -1021,10 +1156,7 @@ function App() {
               accept=".pdf,.jpg,.jpeg,.png"
               onChange={handleFileChange}
               disabled={isDocumentSending}
-              style={{
-                marginTop: "12px",
-                maxWidth: "100%",
-              }}
+              style={{ marginTop: "12px", maxWidth: "100%" }}
             />
 
             {selectedFile && (
@@ -1115,24 +1247,15 @@ function App() {
           </button>
 
           {documentError && (
-            <p
-              className="error-message"
-              style={{ marginTop: "15px" }}
-            >
+            <p className="error-message" style={{ marginTop: "15px" }}>
               {documentError}
             </p>
           )}
 
           {documentAnswer && (
-            <div
-              className="transcript-box"
-              style={{ marginTop: "25px" }}
-            >
+            <div className="transcript-box" style={{ marginTop: "25px" }}>
               <h3>🤖 VoiceBridge AI Explanation</h3>
-
-              <p style={{ whiteSpace: "pre-wrap" }}>
-                {documentAnswer}
-              </p>
+              <p style={{ whiteSpace: "pre-wrap" }}>{documentAnswer}</p>
 
               <button
                 className="mic-button"
@@ -1177,9 +1300,7 @@ function App() {
                 flexWrap: "wrap",
               }}
             >
-              <h2 style={{ margin: 0 }}>
-                📝 Create a Complaint Letter
-              </h2>
+              <h2 style={{ margin: 0 }}>📝 Create a Complaint Letter</h2>
 
               <button
                 type="button"
@@ -1236,7 +1357,6 @@ function App() {
                     <strong>
                       {item.role === "user" ? "You" : "VoiceBridge AI"}
                     </strong>
-
                     <p style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
                       {item.content}
                     </p>
@@ -1260,7 +1380,7 @@ function App() {
               id="complaint-input"
               value={complaintText}
               onChange={(event) => setComplaintText(event.target.value)}
-              placeholder="Example: I paid my electricity bill, but the payment is not updated. I need to make a complaint."
+              placeholder="Example: I paid my electricity bill, but the payment is not updated."
               rows={5}
               disabled={isComplaintSending || isComplaintListening}
               style={{
@@ -1333,12 +1453,8 @@ function App() {
             </div>
 
             {complaintReply && (
-              <div
-                className="transcript-box"
-                style={{ marginTop: "22px" }}
-              >
+              <div className="transcript-box" style={{ marginTop: "22px" }}>
                 <h3>🤖 VoiceBridge AI</h3>
-
                 <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
                   {complaintReply}
                 </p>
@@ -1418,7 +1534,267 @@ function App() {
           </section>
         )}
 
-        {/* Conversation History */}
+        {/* Email draft workspace */}
+        {showEmailSection && (
+          <section
+            id="email-section"
+            style={{
+              maxWidth: "750px",
+              margin: "40px auto",
+              padding: "25px",
+              borderRadius: "16px",
+              background: "#ffffff",
+              boxShadow: "0 4px 20px rgba(0,0,0,0.08)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "12px",
+                flexWrap: "wrap",
+              }}
+            >
+              <h2 style={{ margin: 0 }}>✉️ Draft a Professional Email</h2>
+
+              <button
+                type="button"
+                onClick={() => setShowEmailSection(false)}
+                style={{
+                  border: "1px solid #e7a7ba",
+                  borderRadius: "8px",
+                  padding: "8px 12px",
+                  background: "#ffffff",
+                  cursor: "pointer",
+                }}
+              >
+                Close
+              </button>
+            </div>
+
+            <p style={{ color: "#666", lineHeight: 1.6 }}>
+              Tell VoiceBridge what email you want to write.
+              You can type or speak in{" "}
+              {language === "ta-IN"
+                ? "Tamil"
+                : language === "hi-IN"
+                ? "Hindi"
+                : "English"}
+              . It will ask for missing details and prepare a
+              professional email for you.
+            </p>
+
+            {/* Email conversation */}
+            {emailHistory.length > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "12px",
+                  margin: "18px 0",
+                  maxHeight: "350px",
+                  overflowY: "auto",
+                }}
+              >
+                {emailHistory.map((item, index) => (
+                  <div
+                    key={`${index}-${item.role}`}
+                    style={{
+                      alignSelf:
+                        item.role === "user" ? "flex-end" : "flex-start",
+                      maxWidth: "90%",
+                      padding: "12px 16px",
+                      borderRadius: "12px",
+                      background:
+                        item.role === "user" ? "#FADADD" : "#FCE4EC",
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    <strong>
+                      {item.role === "user" ? "You" : "VoiceBridge AI"}
+                    </strong>
+                    <p style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
+                      {item.content}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <label
+              htmlFor="email-input"
+              style={{
+                display: "block",
+                fontWeight: "600",
+                marginBottom: "8px",
+              }}
+            >
+              Describe the email you want to write or answer the AI's question
+            </label>
+
+            <textarea
+              id="email-input"
+              value={emailText}
+              onChange={(event) => setEmailText(event.target.value)}
+              placeholder="Example: I want to write an email to my professor asking for two days' leave because I am not feeling well."
+              rows={5}
+              disabled={isEmailSending || isEmailListening}
+              style={{
+                width: "100%",
+                boxSizing: "border-box",
+                padding: "13px",
+                border: "1px solid #d1d5db",
+                borderRadius: "10px",
+                resize: "vertical",
+                fontFamily: "inherit",
+              }}
+            />
+
+            <div
+              style={{
+                display: "flex",
+                gap: "10px",
+                flexWrap: "wrap",
+                marginTop: "14px",
+              }}
+            >
+              <button
+                type="button"
+                onClick={startEmailVoiceInput}
+                disabled={isEmailSending || isEmailListening}
+                style={{
+                  flex: "1",
+                  minWidth: "150px",
+                  padding: "12px",
+                  border: "1px solid #C65D83",
+                  borderRadius: "10px",
+                  background: "#FFF0F5",
+                  color: "#000000",
+                  fontWeight: "600",
+                  cursor: "pointer",
+                }}
+              >
+                {isEmailListening ? "🎙️ Listening..." : "🎤 Speak"}
+              </button>
+
+              <button
+                type="button"
+                onClick={createEmail}
+                disabled={
+                  !emailText.trim() ||
+                  isEmailSending ||
+                  isEmailListening
+                }
+                style={{
+                  flex: "2",
+                  minWidth: "180px",
+                  padding: "12px",
+                  border: "none",
+                  borderRadius: "10px",
+                  background:
+                    !emailText.trim() ||
+                    isEmailSending ||
+                    isEmailListening
+                      ? "#9ca3af"
+                      : "#C65D83",
+                  color: "#ffffff",
+                  fontWeight: "600",
+                  cursor: "pointer",
+                }}
+              >
+                {isEmailSending
+                  ? "Preparing your email..."
+                  : "Send to VoiceBridge ✨"}
+              </button>
+            </div>
+
+            {/* Generated email */}
+            {emailReply && (
+              <div className="transcript-box" style={{ marginTop: "22px" }}>
+                <h3>🤖 VoiceBridge AI Email Draft</h3>
+
+                <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
+                  {emailReply}
+                </p>
+
+                <div
+                  style={{
+                    display: "flex",
+                    gap: "10px",
+                    flexWrap: "wrap",
+                    marginTop: "12px",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={copyEmail}
+                    style={{
+                      padding: "10px 16px",
+                      border: "none",
+                      borderRadius: "8px",
+                      background: "#C65D83",
+                      color: "#ffffff",
+                      cursor: "pointer",
+                      fontWeight: "600",
+                    }}
+                  >
+                    📋 Copy email
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => speakResponse(emailReply)}
+                    style={{
+                      padding: "10px 16px",
+                      border: "1px solid #C65D83",
+                      borderRadius: "8px",
+                      background: "#ffffff",
+                      color: "#000000",
+                      cursor: "pointer",
+                      fontWeight: "600",
+                    }}
+                  >
+                    🔊 Listen again
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {emailError && (
+              <p
+                style={{
+                  marginTop: "14px",
+                  color: emailError.includes("copied successfully")
+                    ? "#237a45"
+                    : "#b42318",
+                }}
+              >
+                {emailError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={resetEmail}
+              disabled={isEmailSending || isEmailListening}
+              style={{
+                marginTop: "16px",
+                padding: "9px 14px",
+                border: "1px solid #e7a7ba",
+                borderRadius: "8px",
+                background: "#ffffff",
+                color: "#9f294f",
+                cursor: "pointer",
+              }}
+            >
+              Start a new email
+            </button>
+          </section>
+        )}
+
+        {/* General conversation history */}
         <section
           className="conversation-history"
           style={{
@@ -1440,7 +1816,6 @@ function App() {
             }}
           >
             <h2 style={{ margin: 0 }}>💬 Your Conversation</h2>
-
             <span style={{ fontSize: "13px", color: "#666" }}>
               {conversationHistory.length} messages
             </span>
@@ -1494,7 +1869,6 @@ function App() {
                   <strong>
                     {message.role === "user" ? "You" : "VoiceBridge AI"}
                   </strong>
-
                   <p style={{ margin: "7px 0 0", lineHeight: 1.5 }}>
                     {message.content}
                   </p>
@@ -1570,7 +1944,6 @@ function App() {
                         {Array.isArray(conversation.messages)
                           ? `${conversation.messages.length} messages`
                           : "Saved conversation"}
-
                         {conversation.updatedAt
                           ? ` · ${new Date(conversation.updatedAt).toLocaleString()}`
                           : ""}
@@ -1599,7 +1972,7 @@ function App() {
           </div>
         </section>
 
-        {/* Quick actions */}
+        {/* Quick action cards */}
         <section className="quick-actions">
           <h2>What would you like to do?</h2>
 
@@ -1632,7 +2005,19 @@ function App() {
               </p>
             </div>
 
-            <div className="action-card">
+            <div
+              className="action-card"
+              role="button"
+              tabIndex={0}
+              onClick={openEmailSection}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  openEmailSection();
+                }
+              }}
+              style={{ cursor: "pointer" }}
+            >
               <span>✉️</span>
               <h3>Draft an email</h3>
               <p>
