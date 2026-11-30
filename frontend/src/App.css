@@ -1,0 +1,247 @@
+
+/* General page styling */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: Arial, sans-serif;
+  background: #FADADD;
+  color: #000000;
+}
+
+.app {
+  min-height: 100vh;
+  width: 100%;
+  background: linear-gradient(135deg, #FADADD, #FFF0F5);
+}
+
+/* Header */
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 25px 8%;
+  border-bottom: 1px solid #E9A8BD;
+}
+
+.logo {
+  font-size: 25px;
+  color: #000000;
+}
+
+.header select {
+  padding: 10px 15px;
+  background: #FCE4EC;
+  color: #000000;
+  border: 1px solid #E9A8BD;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* Main content */
+.main-content {
+  max-width: 1100px;
+  margin: auto;
+  padding: 60px 25px;
+}
+
+/* Welcome section */
+.welcome {
+  text-align: center;
+  margin-bottom: 55px;
+}
+
+.greeting {
+  color: #000000;
+  font-size: 13px;
+  letter-spacing: 3px;
+  margin-bottom: 20px;
+}
+
+.welcome h1 {
+  font-size: 48px;
+  line-height: 1.25;
+  margin-bottom: 20px;
+  color: #000000;
+}
+
+.welcome h1 span {
+  color: #C65D83;
+}
+
+.description {
+  color: #000000;
+  max-width: 600px;
+  margin: auto;
+  line-height: 1.8;
+  font-size: 16px;
+}
+
+/* Voice section */
+.voice-section {
+  text-align: center;
+  background: #FCE4EC;
+  border: 1px solid #E9A8BD;
+  border-radius: 22px;
+  padding: 40px 20px;
+  margin-bottom: 60px;
+}
+
+.mic-circle {
+  width: 100px;
+  height: 100px;
+  border-radius: 50%;
+  background: #F8BBD0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: 0 auto 25px;
+  font-size: 40px;
+}
+
+.voice-section h2 {
+  font-size: 25px;
+  margin-bottom: 12px;
+  color: #000000;
+}
+
+.voice-section p {
+  color: #000000;
+  margin-bottom: 20px;
+}
+
+.mic-button {
+  background: linear-gradient(90deg, #F4AFC5, #E88EAD);
+  color: #000000;
+  padding: 15px 30px;
+  border: none;
+  border-radius: 30px;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: transform 0.2s;
+}
+
+.mic-button:hover {
+  transform: scale(1.05);
+}
+
+.voice-section .language-info {
+  margin-top: 20px;
+  margin-bottom: 0;
+  font-size: 13px;
+}
+
+/* Quick actions */
+.quick-actions h2 {
+  font-size: 23px;
+  margin-bottom: 25px;
+  text-align: center;
+  color: #000000;
+}
+
+.action-container {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+}
+
+.action-card {
+  background: #FCE4EC;
+  border: 1px solid #E9A8BD;
+  padding: 25px;
+  border-radius: 16px;
+  transition: transform 0.2s, border-color 0.2s;
+  color: #000000;
+}
+
+.action-card:hover {
+  transform: translateY(-5px);
+  border-color: #C65D83;
+}
+
+.action-card span {
+  font-size: 30px;
+}
+
+.action-card h3 {
+  margin: 15px 0 10px;
+  font-size: 17px;
+  color: #000000;
+}
+
+.action-card p {
+  color: #000000;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+/* Speech transcript */
+.transcript-box {
+  max-width: 600px;
+  margin: 25px auto 0;
+  padding: 20px;
+  text-align: left;
+  background: #FFFFFF;
+  border: 1px solid #E9A8BD;
+  border-radius: 12px;
+}
+
+.transcript-box h3 {
+  color: #000000;
+  margin-bottom: 10px;
+}
+
+.transcript-box p {
+  color: #000000;
+  line-height: 1.6;
+  margin-bottom: 0;
+}
+
+.mic-button:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.error-message {
+  color: #000000 !important;
+  margin-top: 15px;
+}
+
+/* Mobile responsive design */
+@media (max-width: 700px) {
+  .header {
+    padding: 20px;
+  }
+
+  .logo {
+    font-size: 20px;
+  }
+
+  .main-content {
+    padding: 40px 18px;
+  }
+
+  .welcome h1 {
+    font-size: 35px;
+  }
+
+  .action-container {
+    grid-template-columns: 1fr;
+  }
+
+  .voice-section h2 {
+    font-size: 21px;
+  }
+}
+
+/* Document section */
+.document-section {
+  background: #FCE4EC;
+  color: #000000;
+  border: 1px solid #E9A8BD;
+}
