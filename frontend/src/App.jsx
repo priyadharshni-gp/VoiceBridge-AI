@@ -1,15 +1,60 @@
-
 import { useState, useEffect, useRef } from "react";
 import "./App.css";
+import Sidebar from "./Sidebar";
 
 const CONVERSATION_STORAGE_KEY = "voicebridge_saved_conversations_v1";
 const EMAIL_STORAGE_KEY = "voicebridge_saved_email_conversations_v1";
+
+// Clean formatting characters returned by the AI before displaying,
+// saving, copying, or speaking the response.
+function cleanAIText(value) {
+  if (typeof value !== "string") return "";
+
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) =>
+      String.fromCodePoint(parseInt(hex, 16))
+    )
+    .replace(/&#(\d+);/g, (_, decimal) =>
+      String.fromCodePoint(parseInt(decimal, 10))
+    )
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\\([\\`*_{}[\]()#+.!>|~-])/g, "$1")
+    .replace(/\*{1,3}/g, "")
+    .replace(/^\s*[-_]{3,}\s*$/gm, "")
+    .replace(/^\s*\*{3,}\s*$/gm, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function cleanConversationMessages(messages) {
+  if (!Array.isArray(messages)) return [];
+
+  return messages.map((message) => ({
+    ...message,
+    content:
+      message && typeof message.content === "string"
+        ? cleanAIText(message.content)
+        : message?.content,
+  }));
+}
 
 function readSavedConversations() {
   try {
     const saved = localStorage.getItem(CONVERSATION_STORAGE_KEY);
     const parsed = saved ? JSON.parse(saved) : [];
-    return Array.isArray(parsed) ? parsed : [];
+
+    return Array.isArray(parsed)
+      ? parsed.map((conversation) => ({
+          ...conversation,
+          messages: cleanConversationMessages(conversation.messages),
+        }))
+      : [];
   } catch (error) {
     console.error("Could not read saved conversations:", error);
     return [];
@@ -20,7 +65,17 @@ function readSavedEmailConversations() {
   try {
     const saved = localStorage.getItem(EMAIL_STORAGE_KEY);
     const parsed = saved ? JSON.parse(saved) : [];
-    return Array.isArray(parsed) ? parsed : [];
+
+    return Array.isArray(parsed)
+      ? parsed.map((conversation) => ({
+          ...conversation,
+          messages: cleanConversationMessages(conversation.messages),
+          draft:
+            typeof conversation.draft === "string"
+              ? cleanAIText(conversation.draft)
+              : conversation.draft,
+        }))
+      : [];
   } catch (error) {
     console.error("Could not read saved email conversations:", error);
     return [];
@@ -58,6 +113,8 @@ function App() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [documentQuestion, setDocumentQuestion] = useState("");
   const [documentAnswer, setDocumentAnswer] = useState("");
+  const [documentHistory, setDocumentHistory] = useState([]);
+  const [activeDocumentConversationId, setActiveDocumentConversationId] = useState(null);
   const [isDocumentSending, setIsDocumentSending] = useState(false);
   const [documentError, setDocumentError] = useState("");
 
@@ -66,6 +123,7 @@ function App() {
   const [complaintText, setComplaintText] = useState("");
   const [complaintReply, setComplaintReply] = useState("");
   const [complaintHistory, setComplaintHistory] = useState([]);
+  const [activeComplaintConversationId, setActiveComplaintConversationId] = useState(null);
   const [isComplaintSending, setIsComplaintSending] = useState(false);
   const [isComplaintListening, setIsComplaintListening] = useState(false);
   const [complaintError, setComplaintError] = useState("");
@@ -164,6 +222,9 @@ function App() {
 
   // Generate and play AI speech
   const speakResponse = async (text) => {
+    text = cleanAIText(text);
+    if (!text) return;
+
     stopSpeech();
 
     try {
@@ -265,8 +326,7 @@ function App() {
 
       try {
         localStorage.setItem(
-          CONVERSATION_STORAGE_KEY,
-          JSON.stringify(allConversations)
+          CONVERSATION_STORAGE_KEY,          JSON.stringify(allConversations)
         );
       } catch (storageError) {
         console.error("Could not save conversation:", storageError);
@@ -275,6 +335,33 @@ function App() {
 
       return allConversations;
     });
+  };
+
+  // Save document, complaint, and email work in the shared conversation history.
+  const saveWorkspaceConversation = (type, updatedHistory, details = {}) => {
+    const conversationId = details.id || details.activeId || `${type}-${Date.now()}`;
+    const firstUserMessage = updatedHistory.find((message) => message.role === "user");
+    const title = details.title || firstUserMessage?.content?.trim().slice(0, 45) || `New ${type} conversation`;
+    const entry = {
+      id: conversationId,
+      type,
+      title,
+      messages: updatedHistory,
+      draft: details.draft || "",
+      fileName: details.fileName || "",
+      updatedAt: new Date().toISOString(),
+    };
+
+    setSavedConversations((previous) => {
+      const next = [entry, ...previous.filter((item) => item.id !== conversationId)].slice(0, 50);
+      try {
+        localStorage.setItem(CONVERSATION_STORAGE_KEY, JSON.stringify(next));
+      } catch (storageError) {
+        console.error(`Could not save ${type} conversation:`, storageError);
+      }
+      return next;
+    });
+    return conversationId;
   };
 
   // Send message with previous conversation history
@@ -312,18 +399,19 @@ function App() {
         );
       }
 
+      const cleanedReply = cleanAIText(data.reply);
       const updatedHistory = [
         ...previousHistory,
         { role: "user", content: message },
-        { role: "assistant", content: data.reply },
+        { role: "assistant", content: cleanedReply },
       ].slice(-20);
 
       conversationHistoryRef.current = updatedHistory;
       setConversationHistory(updatedHistory);
       saveGeneralConversation(updatedHistory, message);
 
-      setReply(data.reply);
-      await speakResponse(data.reply);
+      setReply(cleanedReply);
+      await speakResponse(cleanedReply);
     } catch (err) {
       setError(err.message || "Something went wrong.");
     } finally {
@@ -499,21 +587,60 @@ function App() {
     finalTranscriptRef.current = "";
     interimTranscriptRef.current = "";
     setIsListening(false);
+
+    document.getElementById("home-section")?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
   };
 
   const openSavedConversation = (conversation) => {
     stopSpeech();
+    const messages = cleanConversationMessages(conversation.messages);
+    const type = conversation.type || "chat";
 
-    const messages = Array.isArray(conversation.messages)
-      ? conversation.messages
-      : [];
+    setTranscript("");
+    setReply("");
+    setError("");
+
+    if (type === "email") {
+      setShowEmailSection(true);
+      setShowComplaintSection(false);
+      setEmailHistory(messages);
+      setEmailReply(cleanAIText(conversation.draft || [...messages].reverse().find((m) => m.role === "assistant")?.content || ""));
+      setActiveEmailConversationId(conversation.id);
+      setEmailText("");
+      setEmailError("");
+      setTimeout(() => document.getElementById("email-section")?.scrollIntoView({ behavior: "smooth", block: "center" }), 0);
+      return;
+    }
+
+    if (type === "complaint") {
+      setShowComplaintSection(true);
+      setShowEmailSection(false);
+      setComplaintHistory(messages);
+      setComplaintReply(cleanAIText(conversation.draft || [...messages].reverse().find((m) => m.role === "assistant")?.content || ""));
+      setActiveComplaintConversationId(conversation.id);
+      setComplaintText("");
+      setComplaintError("");
+      setTimeout(() => document.getElementById("complaint-section")?.scrollIntoView({ behavior: "smooth", block: "center" }), 0);
+      return;
+    }
+
+    if (type === "document") {
+      setDocumentHistory(messages);
+      setDocumentQuestion("");
+      setDocumentAnswer(cleanAIText(conversation.draft || [...messages].reverse().find((m) => m.role === "assistant")?.content || ""));
+      setActiveDocumentConversationId(conversation.id);
+      setDocumentError(conversation.fileName ? `Saved document: ${conversation.fileName}. Upload it again to ask more questions.` : "");
+      setTimeout(() => document.getElementById("document-section")?.scrollIntoView({ behavior: "smooth", block: "center" }), 0);
+      return;
+    }
 
     conversationHistoryRef.current = messages;
     setConversationHistory(messages);
     setActiveConversationId(conversation.id);
-    setTranscript("");
-    setReply("");
-    setError("");
+    document.getElementById("conversation-history")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const deleteSavedConversation = (conversationId) => {
@@ -528,8 +655,7 @@ function App() {
         CONVERSATION_STORAGE_KEY,
         JSON.stringify(remainingConversations)
       );
-    } catch (storageError) {
-      console.error("Could not update saved conversations:", storageError);
+    } catch (storageError) {      console.error("Could not update saved conversations:", storageError);
       setError("Could not update saved conversations.");
     }
 
@@ -538,6 +664,21 @@ function App() {
       setConversationHistory([]);
       setActiveConversationId(null);
       setReply("");
+    }
+    if (activeComplaintConversationId === conversationId) {
+      setComplaintHistory([]); setComplaintReply(""); setActiveComplaintConversationId(null);
+    }
+    if (activeDocumentConversationId === conversationId) {
+      setDocumentHistory([]); setDocumentAnswer(""); setActiveDocumentConversationId(null);
+    }
+    const remainingEmailConversations = savedEmailConversations.filter((item) => item.id !== conversationId);
+    if (remainingEmailConversations.length !== savedEmailConversations.length) {
+      setSavedEmailConversations(remainingEmailConversations);
+      try { localStorage.setItem(EMAIL_STORAGE_KEY, JSON.stringify(remainingEmailConversations)); }
+      catch (storageError) { console.error("Could not delete email conversation:", storageError); }
+    }
+    if (activeEmailConversationId === conversationId) {
+      setEmailHistory([]); setEmailReply(""); setActiveEmailConversationId(null);
     }
   };
 
@@ -612,8 +753,14 @@ function App() {
         );
       }
 
-      setDocumentAnswer(data.answer);
-      await speakResponse(data.answer);
+      const cleanedAnswer = cleanAIText(data.answer);
+      const question = documentQuestion.trim() || "Please explain this document in simple language.";
+      const updatedHistory = [...documentHistory, { role: "user", content: `${selectedFile.name}: ${question}` }, { role: "assistant", content: cleanedAnswer }].slice(-40);
+      setDocumentHistory(updatedHistory);
+      setDocumentAnswer(cleanedAnswer);
+      const savedId = saveWorkspaceConversation("document", updatedHistory, { activeId: activeDocumentConversationId, draft: cleanedAnswer, fileName: selectedFile.name });
+      setActiveDocumentConversationId(savedId);
+      await speakResponse(cleanedAnswer);
     } catch (err) {
       setDocumentError(
         err.message || "Document processing failed."
@@ -628,15 +775,30 @@ function App() {
     setDocumentAnswer("");
     setDocumentQuestion("");
     setDocumentError("");
+    setDocumentHistory([]);
+    setActiveDocumentConversationId(null);
 
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
   };
 
+  // Open document section
+  const openDocumentSection = () => {
+    document.getElementById("document-section")?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+
+    setTimeout(() => {
+      fileInputRef.current?.click();
+    }, 300);
+  };
+
   // Open complaint workspace
   const openComplaintSection = () => {
     setShowComplaintSection(true);
+    setShowEmailSection(false);
     setComplaintError("");
 
     setTimeout(() => {
@@ -759,17 +921,20 @@ function App() {
         );
       }
 
+      const cleanedReply = cleanAIText(data.reply);
       const updatedHistory = [
         ...complaintHistory,
         { role: "user", content: complaintText.trim() },
-        { role: "assistant", content: data.reply },
+        { role: "assistant", content: cleanedReply },
       ];
 
       setComplaintHistory(updatedHistory);
-      setComplaintReply(data.reply);
+      setComplaintReply(cleanedReply);
       setComplaintText("");
+      const savedId = saveWorkspaceConversation("complaint", updatedHistory, { activeId: activeComplaintConversationId, draft: cleanedReply });
+      setActiveComplaintConversationId(savedId);
 
-      await speakResponse(data.reply);
+      await speakResponse(cleanedReply);
     } catch (err) {
       setComplaintError(err.message || "Something went wrong.");
     } finally {
@@ -791,6 +956,12 @@ function App() {
       return;
     }
 
+    const updatedHistory = [...complaintHistory];
+    const lastAssistantIndex = updatedHistory.map((message) => message.role).lastIndexOf("assistant");
+    if (lastAssistantIndex >= 0) updatedHistory[lastAssistantIndex] = { ...updatedHistory[lastAssistantIndex], content: cleanAIText(complaintReply) };
+    setComplaintHistory(updatedHistory);
+    const savedId = saveWorkspaceConversation("complaint", updatedHistory, { activeId: activeComplaintConversationId, draft: cleanAIText(complaintReply) });
+    setActiveComplaintConversationId(savedId);
     setIsComplaintEditing(false);
     setOriginalComplaintReply("");
     setComplaintError("Complaint draft updated successfully.");
@@ -808,13 +979,12 @@ function App() {
     if (!complaintReply) return;
 
     try {
-      await navigator.clipboard.writeText(complaintReply);
+      await navigator.clipboard.writeText(cleanAIText(complaintReply));
       setComplaintError("Complaint text copied successfully.");
     } catch {
       setComplaintError(
         "Could not copy automatically. Please select and copy the text."
-      );
-    }
+      );    }
   };
 
   const resetComplaint = () => {
@@ -826,6 +996,7 @@ function App() {
     setComplaintText("");
     setComplaintReply("");
     setComplaintHistory([]);
+    setActiveComplaintConversationId(null);
     setComplaintError("");
     setIsComplaintListening(false);
     setIsComplaintEditing(false);
@@ -835,6 +1006,7 @@ function App() {
   // Open email workspace
   const openEmailSection = () => {
     setShowEmailSection(true);
+    setShowComplaintSection(false);
     setEmailError("");
 
     setTimeout(() => {
@@ -903,32 +1075,29 @@ function App() {
 
       return allConversations;
     });
+
+    saveWorkspaceConversation("email", updatedHistory, { id: conversationId, draft: latestDraft });
   };
 
   // Open a previously saved email conversation
   const openSavedEmailConversation = (conversation) => {
     stopSpeech();
 
-    const messages = Array.isArray(conversation.messages)
-      ? conversation.messages
-      : [];
+    const messages = cleanConversationMessages(conversation.messages);
 
     setEmailHistory(messages);
     setEmailReply(
-      conversation.draft ||
+      (conversation.draft ? cleanAIText(conversation.draft) : "") ||
         [...messages]
           .reverse()
           .find((message) => message.role === "assistant")?.content ||
         ""
     );
-
+    setActiveEmailConversationId(conversation.id);
     setEmailText("");
     setEmailError("");
     setIsEmailEditing(false);
     setOriginalEmailReply("");
-    setActiveEmailConversationId(conversation.id);
-    setShowEmailSection(true);
-    setShowComplaintSection(false);
 
     setTimeout(() => {
       document.getElementById("email-section")?.scrollIntoView({
@@ -1079,23 +1248,24 @@ function App() {
         );
       }
 
+      const cleanedReply = cleanAIText(data.reply);
       const updatedHistory = [
         ...emailHistory,
         { role: "user", content: emailText.trim() },
-        { role: "assistant", content: data.reply },
+        { role: "assistant", content: cleanedReply },
       ];
 
       setEmailHistory(updatedHistory);
-      setEmailReply(data.reply);
+      setEmailReply(cleanedReply);
       setEmailText("");
 
       saveEmailConversation(
         updatedHistory,
         emailText.trim(),
-        data.reply
+        cleanedReply
       );
 
-      await speakResponse(data.reply);
+      await speakResponse(cleanedReply);
     } catch (err) {
       setEmailError(err.message || "Something went wrong.");
     } finally {
@@ -1125,7 +1295,7 @@ function App() {
     if (lastAssistantIndex >= 0) {
       updatedHistory[lastAssistantIndex] = {
         ...updatedHistory[lastAssistantIndex],
-        content: emailReply,
+        content: cleanAIText(emailReply),
       };
     }
 
@@ -1134,7 +1304,7 @@ function App() {
     saveEmailConversation(
       updatedHistory,
       updatedHistory.find((message) => message.role === "user")?.content || "",
-      emailReply
+      cleanAIText(emailReply)
     );
 
     setIsEmailEditing(false);
@@ -1143,8 +1313,7 @@ function App() {
   };
 
   // Cancel email editing and restore original draft
-  const cancelEmailEdit = () => {
-    setEmailReply(originalEmailReply);
+  const cancelEmailEdit = () => {    setEmailReply(originalEmailReply);
     setOriginalEmailReply("");
     setIsEmailEditing(false);
     setEmailError("");
@@ -1155,7 +1324,7 @@ function App() {
     if (!emailReply) return;
 
     try {
-      await navigator.clipboard.writeText(emailReply);
+      await navigator.clipboard.writeText(cleanAIText(emailReply));
       setEmailError("Email copied successfully.");
     } catch {
       setEmailError(
@@ -1180,6 +1349,16 @@ function App() {
     setOriginalEmailReply("");
     setActiveEmailConversationId(null);
   };
+
+  const unifiedConversationMap = new Map();
+  savedEmailConversations.forEach((conversation) => {
+    unifiedConversationMap.set(conversation.id, { ...conversation, type: "email" });
+  });
+  savedConversations.forEach((conversation) => {
+    unifiedConversationMap.set(conversation.id, { ...conversation, type: conversation.type || "chat" });
+  });
+  const unifiedSavedConversations = [...unifiedConversationMap.values()]
+    .sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
 
   return (
     <div className="app">
@@ -1211,16 +1390,28 @@ function App() {
         </select>
       </header>
 
+      {/* Sidebar navigation */}
+      <Sidebar
+        onNewConversation={startNewConversation}
+        onOpenComplaint={openComplaintSection}
+        onOpenEmail={openEmailSection}
+      />
+
       <main className="main-content">
         {/* Welcome section */}
-        <section className="welcome">
+        <section className="welcome" id="home-section">
           <p className="greeting">YOUR EVERYDAY VOICE ASSISTANT</p>
+
           <h1>Speak naturally. Get things done.</h1>
+
           <p className="description">
             Your voice is all you need. Talk to VoiceBridge AI
             and make everyday digital tasks easier.
           </p>
-          <p className="language-info">Backend: {backendMessage}</p>
+
+          <p className="language-info">
+            Backend: {backendMessage}
+          </p>
         </section>
 
         {/* Main voice assistant */}
@@ -1242,10 +1433,10 @@ function App() {
               disabled={isListening || isSending || isDocumentSending}
               style={{
                 padding: "9px 16px",
-                border: "1px solid #C65D83",
+                border: "1px solid #414D59",
                 borderRadius: "20px",
-                background: "#ffffff",
-                color: "#000000",
+                background: "#303943",
+                color: "#F1F5F9",
                 fontWeight: "600",
                 cursor: "pointer",
               }}
@@ -1254,7 +1445,7 @@ function App() {
             </button>
           </div>
 
-          <p style={{ fontSize: "13px", color: "#666" }}>
+          <p style={{ fontSize: "13px", color: "#A8B3BF" }}>
             {conversationHistory.length > 0
               ? `Conversation memory active · ${conversationHistory.length / 2} exchanges`
               : "Start speaking. I'll remember the details you share in this conversation."}
@@ -1298,8 +1489,8 @@ function App() {
                   padding: "12px 22px",
                   border: "none",
                   borderRadius: "25px",
-                  background: "#C65D83",
-                  color: "#ffffff",
+                  background: "#14B8A6",
+                  color: "#102326",
                   fontWeight: "bold",
                   cursor: "pointer",
                 }}
@@ -1312,10 +1503,10 @@ function App() {
                 onClick={cancelListening}
                 style={{
                   padding: "12px 22px",
-                  border: "1px solid #C65D83",
+                  border: "1px solid #414D59",
                   borderRadius: "25px",
-                  background: "#ffffff",
-                  color: "#000000",
+                  background: "#303943",
+                  color: "#F1F5F9",
                   fontWeight: "bold",
                   cursor: "pointer",
                 }}
@@ -1326,7 +1517,7 @@ function App() {
           )}
 
           {isListening && (
-            <p style={{ fontSize: "13px", color: "#555" }}>
+            <p style={{ fontSize: "13px", color: "#A8B3BF" }}>
               Take your time. VoiceBridge will wait until you
               press Finish & Send.
             </p>
@@ -1359,17 +1550,19 @@ function App() {
 
         {/* Document understanding */}
         <section
+          id="document-section"
           className="document-section"
           style={{
             maxWidth: "750px",
             margin: "40px auto",
             padding: "25px",
             borderRadius: "16px",
-            background: "#ffffff",
-            boxShadow: "0 4px 20px rgba(0,0,0,0.08)",
+            background: "#252D36",
+            boxShadow: "0 4px 20px rgba(0,0,0,0.2)",
           }}
         >
           <h2>📄 Understand a Document</h2>
+
           <p>
             Upload a bill, notice or document.
             VoiceBridge AI will explain it in your language.
@@ -1379,14 +1572,16 @@ function App() {
             style={{
               marginTop: "20px",
               padding: "25px",
-              border: "2px dashed #9ca3af",
+              border: "2px dashed #536170",
               borderRadius: "12px",
               textAlign: "center",
             }}
           >
             <div style={{ fontSize: "40px" }}>📁</div>
+
             <h3>Select your document</h3>
-            <p style={{ color: "#666" }}>
+
+            <p style={{ color: "#A8B3BF" }}>
               Supported formats: PDF, JPG, PNG
             </p>
 
@@ -1411,9 +1606,9 @@ function App() {
                   style={{
                     padding: "8px 14px",
                     borderRadius: "8px",
-                    border: "none",
-                    background: "#fee2e2",
-                    color: "#991b1b",
+                    border: "1px solid #414D59",
+                    background: "#303943",
+                    color: "#F1F5F9",
                     cursor: "pointer",
                   }}
                 >
@@ -1445,11 +1640,12 @@ function App() {
               style={{
                 width: "100%",
                 padding: "12px",
-                border: "1px solid #d1d5db",
+                border: "1px solid #414D59",
                 borderRadius: "8px",
-                resize: "vertical",
-                fontFamily: "inherit",
+                resize: "vertical",                fontFamily: "inherit",
                 boxSizing: "border-box",
+                background: "#20252B",
+                color: "#F1F5F9",
               }}
             />
           </div>
@@ -1470,9 +1666,9 @@ function App() {
               borderRadius: "10px",
               background:
                 !selectedFile || isDocumentSending || isSending || isListening
-                  ? "#9ca3af"
-                  : "#2563eb",
-              color: "white",
+                  ? "#536170"
+                  : "#14B8A6",
+              color: "#102326",
               fontSize: "16px",
               fontWeight: "600",
               cursor:
@@ -1495,7 +1691,10 @@ function App() {
           {documentAnswer && (
             <div className="transcript-box" style={{ marginTop: "25px" }}>
               <h3>🤖 VoiceBridge AI Explanation</h3>
-              <p style={{ whiteSpace: "pre-wrap" }}>{documentAnswer}</p>
+
+              <p style={{ whiteSpace: "pre-wrap" }}>
+                {documentAnswer}
+              </p>
 
               <button
                 className="mic-button"
@@ -1527,8 +1726,8 @@ function App() {
               margin: "40px auto",
               padding: "25px",
               borderRadius: "16px",
-              background: "#ffffff",
-              boxShadow: "0 4px 20px rgba(0,0,0,0.08)",
+              background: "#252D36",
+              boxShadow: "0 4px 20px rgba(0,0,0,0.2)",
             }}
           >
             <div
@@ -1546,10 +1745,11 @@ function App() {
                 type="button"
                 onClick={() => setShowComplaintSection(false)}
                 style={{
-                  border: "1px solid #e7a7ba",
+                  border: "1px solid #414D59",
                   borderRadius: "8px",
                   padding: "8px 12px",
-                  background: "#ffffff",
+                  background: "#303943",
+                  color: "#F1F5F9",
                   cursor: "pointer",
                 }}
               >
@@ -1557,7 +1757,7 @@ function App() {
               </button>
             </div>
 
-            <p style={{ color: "#666", lineHeight: 1.6 }}>
+            <p style={{ color: "#A8B3BF", lineHeight: 1.6 }}>
               Explain your problem in{" "}
               {language === "ta-IN"
                 ? "Tamil"
@@ -1589,7 +1789,8 @@ function App() {
                       padding: "12px 16px",
                       borderRadius: "12px",
                       background:
-                        item.role === "user" ? "#FADADD" : "#FCE4EC",
+                        item.role === "user" ? "#244A4A" : "#303943",
+                      color: "#F1F5F9",
                       whiteSpace: "pre-wrap",
                       overflowWrap: "anywhere",
                     }}
@@ -1597,6 +1798,7 @@ function App() {
                     <strong>
                       {item.role === "user" ? "You" : "VoiceBridge AI"}
                     </strong>
+
                     <p style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
                       {item.content}
                     </p>
@@ -1627,10 +1829,12 @@ function App() {
                 width: "100%",
                 boxSizing: "border-box",
                 padding: "13px",
-                border: "1px solid #d1d5db",
+                border: "1px solid #414D59",
                 borderRadius: "10px",
                 resize: "vertical",
                 fontFamily: "inherit",
+                background: "#20252B",
+                color: "#F1F5F9",
               }}
             />
 
@@ -1650,10 +1854,10 @@ function App() {
                   flex: "1",
                   minWidth: "150px",
                   padding: "12px",
-                  border: "1px solid #C65D83",
+                  border: "1px solid #414D59",
                   borderRadius: "10px",
-                  background: "#FFF0F5",
-                  color: "#000000",
+                  background: "#303943",
+                  color: "#F1F5F9",
                   fontWeight: "600",
                   cursor: "pointer",
                 }}
@@ -1679,9 +1883,9 @@ function App() {
                     !complaintText.trim() ||
                     isComplaintSending ||
                     isComplaintListening
-                      ? "#9ca3af"
-                      : "#C65D83",
-                  color: "#ffffff",
+                      ? "#536170"
+                      : "#14B8A6",
+                  color: "#102326",
                   fontWeight: "600",
                   cursor: "pointer",
                 }}
@@ -1730,10 +1934,7 @@ function App() {
                     <p className="draft-content">{complaintReply}</p>
 
                     <div className="draft-actions">
-                      <button
-                        type="button"
-                        onClick={copyComplaint}
-                      >
+                      <button type="button" onClick={copyComplaint}>
                         📋 Copy complaint
                       </button>
 
@@ -1763,25 +1964,23 @@ function App() {
                 style={{
                   marginTop: "14px",
                   color: complaintError.includes("successfully")
-                    ? "#237a45"
-                    : "#b42318",
+                    ? "#5EE0A0"
+                    : "#FCA5A5",
                 }}
               >
                 {complaintError}
               </p>
-            )}
-
-            <button
+            )}            <button
               type="button"
               onClick={resetComplaint}
               disabled={isComplaintSending || isComplaintListening}
               style={{
                 marginTop: "16px",
                 padding: "9px 14px",
-                border: "1px solid #e7a7ba",
+                border: "1px solid #414D59",
                 borderRadius: "8px",
-                background: "#ffffff",
-                color: "#9f294f",
+                background: "#303943",
+                color: "#F1F5F9",
                 cursor: "pointer",
               }}
             >
@@ -1799,8 +1998,8 @@ function App() {
               margin: "40px auto",
               padding: "25px",
               borderRadius: "16px",
-              background: "#ffffff",
-              boxShadow: "0 4px 20px rgba(0,0,0,0.08)",
+              background: "#252D36",
+              boxShadow: "0 4px 20px rgba(0,0,0,0.2)",
             }}
           >
             <div
@@ -1818,10 +2017,11 @@ function App() {
                 type="button"
                 onClick={() => setShowEmailSection(false)}
                 style={{
-                  border: "1px solid #e7a7ba",
+                  border: "1px solid #414D59",
                   borderRadius: "8px",
                   padding: "8px 12px",
-                  background: "#ffffff",
+                  background: "#303943",
+                  color: "#F1F5F9",
                   cursor: "pointer",
                 }}
               >
@@ -1829,7 +2029,7 @@ function App() {
               </button>
             </div>
 
-            <p style={{ color: "#666", lineHeight: 1.6 }}>
+            <p style={{ color: "#A8B3BF", lineHeight: 1.6 }}>
               Tell VoiceBridge what email you want to write.
               You can type or speak in{" "}
               {language === "ta-IN"
@@ -1863,7 +2063,8 @@ function App() {
                       padding: "12px 16px",
                       borderRadius: "12px",
                       background:
-                        item.role === "user" ? "#FADADD" : "#FCE4EC",
+                        item.role === "user" ? "#244A4A" : "#303943",
+                      color: "#F1F5F9",
                       whiteSpace: "pre-wrap",
                       overflowWrap: "anywhere",
                     }}
@@ -1871,6 +2072,7 @@ function App() {
                     <strong>
                       {item.role === "user" ? "You" : "VoiceBridge AI"}
                     </strong>
+
                     <p style={{ margin: "6px 0 0", lineHeight: 1.5 }}>
                       {item.content}
                     </p>
@@ -1901,10 +2103,12 @@ function App() {
                 width: "100%",
                 boxSizing: "border-box",
                 padding: "13px",
-                border: "1px solid #d1d5db",
+                border: "1px solid #414D59",
                 borderRadius: "10px",
                 resize: "vertical",
                 fontFamily: "inherit",
+                background: "#20252B",
+                color: "#F1F5F9",
               }}
             />
 
@@ -1924,10 +2128,10 @@ function App() {
                   flex: "1",
                   minWidth: "150px",
                   padding: "12px",
-                  border: "1px solid #C65D83",
+                  border: "1px solid #414D59",
                   borderRadius: "10px",
-                  background: "#FFF0F5",
-                  color: "#000000",
+                  background: "#303943",
+                  color: "#F1F5F9",
                   fontWeight: "600",
                   cursor: "pointer",
                 }}
@@ -1953,9 +2157,9 @@ function App() {
                     !emailText.trim() ||
                     isEmailSending ||
                     isEmailListening
-                      ? "#9ca3af"
-                      : "#C65D83",
-                  color: "#ffffff",
+                      ? "#536170"
+                      : "#14B8A6",
+                  color: "#102326",
                   fontWeight: "600",
                   cursor: "pointer",
                 }}
@@ -1983,10 +2187,7 @@ function App() {
                     />
 
                     <div className="draft-actions">
-                      <button
-                        type="button"
-                        onClick={saveEmailEdit}
-                      >
+                      <button type="button" onClick={saveEmailEdit}>
                         ✓ Save changes
                       </button>
 
@@ -2004,10 +2205,7 @@ function App() {
                     <p className="draft-content">{emailReply}</p>
 
                     <div className="draft-actions">
-                      <button
-                        type="button"
-                        onClick={copyEmail}
-                      >
+                      <button type="button" onClick={copyEmail}>
                         📋 Copy email
                       </button>
 
@@ -2037,8 +2235,8 @@ function App() {
                 style={{
                   marginTop: "14px",
                   color: emailError.includes("successfully")
-                    ? "#237a45"
-                    : "#b42318",
+                    ? "#5EE0A0"
+                    : "#FCA5A5",
                 }}
               >
                 {emailError}
@@ -2049,16 +2247,16 @@ function App() {
             <div
               style={{
                 marginTop: "25px",
-                borderTop: "1px solid #f1d5df",
+                borderTop: "1px solid #414D59",
                 paddingTop: "18px",
               }}
             >
-              <h3 style={{ margin: "0 0 12px", color: "#000000" }}>
+              <h3 style={{ margin: "0 0 12px", color: "#F1F5F9" }}>
                 🗂️ Previous Email Conversations
               </h3>
 
               {savedEmailConversations.length === 0 ? (
-                <p style={{ color: "#888", fontSize: "14px" }}>
+                <p style={{ color: "#A8B3BF", fontSize: "14px" }}>
                   Your saved email conversations will appear here.
                 </p>
               ) : (
@@ -2082,12 +2280,12 @@ function App() {
                         borderRadius: "10px",
                         border:
                           activeEmailConversationId === conversation.id
-                            ? "2px solid #C65D83"
-                            : "1px solid #f1d5df",
+                            ? "2px solid #14B8A6"
+                            : "1px solid #414D59",
                         background:
                           activeEmailConversationId === conversation.id
-                            ? "#FFF0F5"
-                            : "#ffffff",
+                            ? "#244A4A"
+                            : "#303943",
                       }}
                     >
                       <button
@@ -2099,9 +2297,8 @@ function App() {
                           flex: "1",
                           minWidth: "180px",
                           textAlign: "left",
-                          border: "none",
-                          background: "transparent",
-                          color: "#000000",
+                          border: "none",                          background: "transparent",
+                          color: "#F1F5F9",
                           cursor: "pointer",
                           padding: "4px",
                         }}
@@ -2110,7 +2307,7 @@ function App() {
                           {conversation.title || "Untitled email"}
                         </strong>
 
-                        <span style={{ fontSize: "12px", color: "#777" }}>
+                        <span style={{ fontSize: "12px", color: "#A8B3BF" }}>
                           {Array.isArray(conversation.messages)
                             ? `${conversation.messages.length} messages`
                             : "Saved email conversation"}
@@ -2129,11 +2326,11 @@ function App() {
                         }
                         aria-label="Delete saved email conversation"
                         style={{
-                          border: "1px solid #e7a7ba",
+                          border: "1px solid #536170",
                           borderRadius: "8px",
                           padding: "7px 10px",
-                          background: "#ffffff",
-                          color: "#9f294f",
+                          background: "#20252B",
+                          color: "#F1F5F9",
                           cursor: "pointer",
                         }}
                       >
@@ -2152,10 +2349,10 @@ function App() {
               style={{
                 marginTop: "16px",
                 padding: "9px 14px",
-                border: "1px solid #e7a7ba",
+                border: "1px solid #414D59",
                 borderRadius: "8px",
-                background: "#ffffff",
-                color: "#9f294f",
+                background: "#303943",
+                color: "#F1F5F9",
                 cursor: "pointer",
               }}
             >
@@ -2166,14 +2363,15 @@ function App() {
 
         {/* General conversation history */}
         <section
+          id="conversation-history"
           className="conversation-history"
           style={{
             maxWidth: "750px",
             margin: "40px auto",
             padding: "25px",
             borderRadius: "16px",
-            background: "#ffffff",
-            boxShadow: "0 4px 20px rgba(0,0,0,0.08)",
+            background: "#252D36",
+            boxShadow: "0 4px 20px rgba(0,0,0,0.2)",
           }}
         >
           <div
@@ -2186,12 +2384,13 @@ function App() {
             }}
           >
             <h2 style={{ margin: 0 }}>💬 Your Conversation</h2>
-            <span style={{ fontSize: "13px", color: "#666" }}>
-              {conversationHistory.length} messages
+
+            <span style={{ fontSize: "13px", color: "#A8B3BF" }}>
+              {conversationHistory.length} current chat messages
             </span>
           </div>
 
-          <p style={{ color: "#666", fontSize: "14px", marginTop: "10px" }}>
+          <p style={{ color: "#A8B3BF", fontSize: "14px", marginTop: "10px" }}>
             Your current conversation is saved automatically in this browser.
             You can return to older conversations whenever you want.
           </p>
@@ -2201,8 +2400,8 @@ function App() {
               style={{
                 textAlign: "center",
                 padding: "25px",
-                color: "#888",
-                background: "#FFF0F5",
+                color: "#A8B3BF",
+                background: "#303943",
                 borderRadius: "12px",
               }}
             >
@@ -2230,8 +2429,8 @@ function App() {
                     padding: "14px 18px",
                     borderRadius: "14px",
                     background:
-                      message.role === "user" ? "#FADADD" : "#FCE4EC",
-                    color: "#000000",
+                      message.role === "user" ? "#244A4A" : "#303943",
+                    color: "#F1F5F9",
                     overflowWrap: "anywhere",
                     whiteSpace: "pre-wrap",
                   }}
@@ -2239,6 +2438,7 @@ function App() {
                   <strong>
                     {message.role === "user" ? "You" : "VoiceBridge AI"}
                   </strong>
+
                   <p style={{ margin: "7px 0 0", lineHeight: 1.5 }}>
                     {message.content}
                   </p>
@@ -2251,16 +2451,16 @@ function App() {
           <div
             style={{
               marginTop: "25px",
-              borderTop: "1px solid #f1d5df",
+              borderTop: "1px solid #414D59",
               paddingTop: "18px",
             }}
           >
-            <h3 style={{ margin: "0 0 12px", color: "#000000" }}>
+            <h3 style={{ margin: "0 0 12px", color: "#F1F5F9" }}>
               🗂️ Previous Conversations
             </h3>
 
-            {savedConversations.length === 0 ? (
-              <p style={{ color: "#888", fontSize: "14px" }}>
+            {unifiedSavedConversations.length === 0 ? (
+              <p style={{ color: "#A8B3BF", fontSize: "14px" }}>
                 Your saved conversations will appear here.
               </p>
             ) : (
@@ -2271,7 +2471,7 @@ function App() {
                   gap: "10px",
                 }}
               >
-                {savedConversations.map((conversation) => (
+                {unifiedSavedConversations.map((conversation) => (
                   <div
                     key={conversation.id}
                     style={{
@@ -2284,12 +2484,12 @@ function App() {
                       borderRadius: "10px",
                       border:
                         activeConversationId === conversation.id
-                          ? "2px solid #C65D83"
-                          : "1px solid #f1d5df",
+                          ? "2px solid #14B8A6"
+                          : "1px solid #414D59",
                       background:
                         activeConversationId === conversation.id
-                          ? "#FFF0F5"
-                          : "#ffffff",
+                          ? "#244A4A"
+                          : "#303943",
                     }}
                   >
                     <button
@@ -2301,16 +2501,21 @@ function App() {
                         textAlign: "left",
                         border: "none",
                         background: "transparent",
-                        color: "#000000",
+                        color: "#F1F5F9",
                         cursor: "pointer",
                         padding: "4px",
                       }}
                     >
                       <strong style={{ display: "block" }}>
+                        {conversation.type === "document" ? "📄 " : conversation.type === "complaint" ? "📝 " : conversation.type === "email" ? "✉️ " : "💬 "}
                         {conversation.title || "Untitled conversation"}
                       </strong>
+                      <span style={{ fontSize: "11px", color: "#14B8A6", display: "block", marginTop: "3px" }}>
+                        {conversation.type === "document" ? "DOCUMENT" : conversation.type === "complaint" ? "COMPLAINT" : conversation.type === "email" ? "EMAIL" : "CHAT"}
+                        {conversation.fileName ? ` · ${conversation.fileName}` : ""}
+                      </span>
 
-                      <span style={{ fontSize: "12px", color: "#777" }}>
+                      <span style={{ fontSize: "12px", color: "#A8B3BF" }}>
                         {Array.isArray(conversation.messages)
                           ? `${conversation.messages.length} messages`
                           : "Saved conversation"}
@@ -2327,11 +2532,11 @@ function App() {
                       onClick={() => deleteSavedConversation(conversation.id)}
                       aria-label="Delete saved conversation"
                       style={{
-                        border: "1px solid #e7a7ba",
+                        border: "1px solid #536170",
                         borderRadius: "8px",
                         padding: "7px 10px",
-                        background: "#ffffff",
-                        color: "#9f294f",
+                        background: "#20252B",
+                        color: "#F1F5F9",
                         cursor: "pointer",
                       }}
                     >
@@ -2349,7 +2554,19 @@ function App() {
           <h2>What would you like to do?</h2>
 
           <div className="action-container">
-            <div className="action-card">
+            <div
+              className="action-card"
+              role="button"
+              tabIndex={0}
+              onClick={openDocumentSection}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  openDocumentSection();
+                }
+              }}
+              style={{ cursor: "pointer" }}
+            >
               <span>📄</span>
               <h3>Understand a document</h3>
               <p>
