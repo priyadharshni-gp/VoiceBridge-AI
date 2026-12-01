@@ -136,6 +136,11 @@ body {
   font-size: 13px;
 }
 
+.mic-button:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
 /* Quick actions */
 .quick-actions h2 {
   font-size: 23px;
@@ -202,14 +207,152 @@ body {
   margin-bottom: 0;
 }
 
-.mic-button:disabled {
-  opacity: 0.7;
-  cursor: not-allowed;
-}
-
 .error-message {
   color: #000000 !important;
   margin-top: 15px;
+}
+
+/* Document section */
+.document-section {
+  background: #FCE4EC;
+  color: #000000;
+  border: 1px solid #E9A8BD;
+  border-radius: 18px;
+  padding: 25px;
+  margin-top: 25px;
+}
+
+/* Complaint and email workspaces */
+.complaint-section,
+.email-section {
+  background: #FCE4EC;
+  color: #000000;
+  border: 1px solid #E9A8BD;
+  border-radius: 18px;
+  padding: 25px;
+  margin-top: 30px;
+}
+
+.complaint-section h2,
+.email-section h2 {
+  color: #000000;
+  margin-bottom: 15px;
+}
+
+.complaint-section p,
+.email-section p {
+  color: #333333;
+  line-height: 1.7;
+}
+
+/* Draft display */
+.draft-box {
+  background: #FFFFFF;
+  border: 1px solid #E9A8BD;
+  border-radius: 14px;
+  padding: 22px;
+  margin-top: 22px;
+  color: #000000;
+  box-shadow: 0 3px 12px rgba(198, 93, 131, 0.08);
+}
+
+.draft-box h3 {
+  color: #C65D83;
+  margin-bottom: 15px;
+  font-size: 19px;
+}
+
+.draft-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+  font-size: 15px;
+  color: #222222;
+}
+
+/* Draft editing textarea */
+.draft-editor {
+  width: 100%;
+  min-height: 260px;
+  padding: 16px;
+  border: 1px solid #E9A8BD;
+  border-radius: 10px;
+  background: #FFF9FB;
+  color: #000000;
+  font-family: Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.7;
+  resize: vertical;
+  outline: none;
+}
+
+.draft-editor:focus {
+  border-color: #C65D83;
+  box-shadow: 0 0 0 3px rgba(198, 93, 131, 0.12);
+}
+
+/* Workspace action buttons */
+.draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.draft-actions button,
+.workspace-button {
+  padding: 11px 19px;
+  border: none;
+  border-radius: 25px;
+  background: linear-gradient(90deg, #F4AFC5, #E88EAD);
+  color: #000000;
+  font-size: 14px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: transform 0.2s, opacity 0.2s;
+}
+
+.draft-actions button:hover,
+.workspace-button:hover {
+  transform: translateY(-2px);
+}
+
+.draft-actions button:disabled,
+.workspace-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.draft-actions .secondary-button {
+  background: #FFFFFF;
+  border: 1px solid #E9A8BD;
+}
+
+.draft-actions .cancel-button {
+  background: #FCE4EC;
+  border: 1px solid #E9A8BD;
+}
+
+/* Workspace text input */
+.workspace-textarea {
+  width: 100%;
+  min-height: 110px;
+  padding: 15px;
+  border: 1px solid #E9A8BD;
+  border-radius: 12px;
+  background: #FFFFFF;
+  color: #000000;
+  font-family: Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+
+.workspace-textarea:focus {
+  border-color: #C65D83;
+  box-shadow: 0 0 0 3px rgba(198, 93, 131, 0.12);
 }
 
 /* Mobile responsive design */
@@ -237,11 +380,23 @@ body {
   .voice-section h2 {
     font-size: 21px;
   }
-}
 
-/* Document section */
-.document-section {
-  background: #FCE4EC;
-  color: #000000;
-  border: 1px solid #E9A8BD;
+  .complaint-section,
+  .email-section,
+  .document-section {
+    padding: 18px;
+  }
+
+  .draft-box {
+    padding: 16px;
+  }
+
+  .draft-actions {
+    flex-direction: column;
+  }
+
+  .draft-actions button,
+  .workspace-button {
+    width: 100%;
+  }
 }

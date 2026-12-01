@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import "./App.css";
 
 const CONVERSATION_STORAGE_KEY = "voicebridge_saved_conversations_v1";
+const EMAIL_STORAGE_KEY = "voicebridge_saved_email_conversations_v1";
 
 function readSavedConversations() {
   try {
@@ -11,6 +12,17 @@ function readSavedConversations() {
     return Array.isArray(parsed) ? parsed : [];
   } catch (error) {
     console.error("Could not read saved conversations:", error);
+    return [];
+  }
+}
+
+function readSavedEmailConversations() {
+  try {
+    const saved = localStorage.getItem(EMAIL_STORAGE_KEY);
+    const parsed = saved ? JSON.parse(saved) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    console.error("Could not read saved email conversations:", error);
     return [];
   }
 }
@@ -58,6 +70,10 @@ function App() {
   const [isComplaintListening, setIsComplaintListening] = useState(false);
   const [complaintError, setComplaintError] = useState("");
 
+  // Complaint draft editing
+  const [isComplaintEditing, setIsComplaintEditing] = useState(false);
+  const [originalComplaintReply, setOriginalComplaintReply] = useState("");
+
   // Email states
   const [showEmailSection, setShowEmailSection] = useState(false);
   const [emailText, setEmailText] = useState("");
@@ -66,6 +82,18 @@ function App() {
   const [isEmailSending, setIsEmailSending] = useState(false);
   const [isEmailListening, setIsEmailListening] = useState(false);
   const [emailError, setEmailError] = useState("");
+
+  // Email draft editing
+  const [isEmailEditing, setIsEmailEditing] = useState(false);
+  const [originalEmailReply, setOriginalEmailReply] = useState("");
+
+  // Persistent email conversation history
+  const [savedEmailConversations, setSavedEmailConversations] = useState(
+    () => readSavedEmailConversations()
+  );
+
+  const [activeEmailConversationId, setActiveEmailConversationId] =
+    useState(() => readSavedEmailConversations()[0]?.id || null);
 
   // Microphone and audio references
   const recognitionRef = useRef(null);
@@ -704,6 +732,8 @@ function App() {
     setIsComplaintSending(true);
     setComplaintError("");
     setComplaintReply("");
+    setIsComplaintEditing(false);
+    setOriginalComplaintReply("");
 
     try {
       const response = await fetch(
@@ -747,6 +777,33 @@ function App() {
     }
   };
 
+  // Start editing complaint draft
+  const editComplaint = () => {
+    setOriginalComplaintReply(complaintReply);
+    setIsComplaintEditing(true);
+    setComplaintError("");
+  };
+
+  // Save edited complaint draft
+  const saveComplaintEdit = () => {
+    if (!complaintReply.trim()) {
+      setComplaintError("The complaint draft cannot be empty.");
+      return;
+    }
+
+    setIsComplaintEditing(false);
+    setOriginalComplaintReply("");
+    setComplaintError("Complaint draft updated successfully.");
+  };
+
+  // Cancel complaint editing and restore original draft
+  const cancelComplaintEdit = () => {
+    setComplaintReply(originalComplaintReply);
+    setOriginalComplaintReply("");
+    setIsComplaintEditing(false);
+    setComplaintError("");
+  };
+
   const copyComplaint = async () => {
     if (!complaintReply) return;
 
@@ -771,6 +828,8 @@ function App() {
     setComplaintHistory([]);
     setComplaintError("");
     setIsComplaintListening(false);
+    setIsComplaintEditing(false);
+    setOriginalComplaintReply("");
   };
 
   // Open email workspace
@@ -784,6 +843,130 @@ function App() {
         block: "center",
       });
     }, 0);
+  };
+
+  // Save email conversation in browser storage
+  const saveEmailConversation = (
+    updatedHistory,
+    latestMessage,
+    latestDraft
+  ) => {
+    const conversationId =
+      activeEmailConversationId || `email-${Date.now()}`;
+
+    setActiveEmailConversationId(conversationId);
+
+    setSavedEmailConversations((previousConversations) => {
+      const existingConversation = previousConversations.find(
+        (conversation) => conversation.id === conversationId
+      );
+
+      const firstUserMessage = updatedHistory.find(
+        (message) => message.role === "user"
+      );
+
+      const updatedConversation = {
+        id: conversationId,
+        title:
+          existingConversation?.title ||
+          firstUserMessage?.content?.trim().slice(0, 45) ||
+          latestMessage?.trim().slice(0, 45) ||
+          "New email conversation",
+        messages: updatedHistory,
+        draft: latestDraft,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const remainingConversations = previousConversations.filter(
+        (conversation) => conversation.id !== conversationId
+      );
+
+      const allConversations = [
+        updatedConversation,
+        ...remainingConversations,
+      ].slice(0, 50);
+
+      try {
+        localStorage.setItem(
+          EMAIL_STORAGE_KEY,
+          JSON.stringify(allConversations)
+        );
+      } catch (storageError) {
+        console.error(
+          "Could not save email conversation:",
+          storageError
+        );
+        setEmailError(
+          "Email conversation could not be saved in this browser."
+        );
+      }
+
+      return allConversations;
+    });
+  };
+
+  // Open a previously saved email conversation
+  const openSavedEmailConversation = (conversation) => {
+    stopSpeech();
+
+    const messages = Array.isArray(conversation.messages)
+      ? conversation.messages
+      : [];
+
+    setEmailHistory(messages);
+    setEmailReply(
+      conversation.draft ||
+        [...messages]
+          .reverse()
+          .find((message) => message.role === "assistant")?.content ||
+        ""
+    );
+
+    setEmailText("");
+    setEmailError("");
+    setIsEmailEditing(false);
+    setOriginalEmailReply("");
+    setActiveEmailConversationId(conversation.id);
+    setShowEmailSection(true);
+    setShowComplaintSection(false);
+
+    setTimeout(() => {
+      document.getElementById("email-section")?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 0);
+  };
+
+  // Delete a saved email conversation
+  const deleteSavedEmailConversation = (conversationId) => {
+    const remainingConversations = savedEmailConversations.filter(
+      (conversation) => conversation.id !== conversationId
+    );
+
+    setSavedEmailConversations(remainingConversations);
+
+    try {
+      localStorage.setItem(
+        EMAIL_STORAGE_KEY,
+        JSON.stringify(remainingConversations)
+      );
+    } catch (storageError) {
+      console.error(
+        "Could not update saved email conversations:",
+        storageError
+      );
+      setEmailError("Could not update saved email conversations.");
+    }
+
+    if (activeEmailConversationId === conversationId) {
+      setEmailHistory([]);
+      setEmailReply("");
+      setEmailText("");
+      setActiveEmailConversationId(null);
+      setIsEmailEditing(false);
+      setOriginalEmailReply("");
+    }
   };
 
   // Email voice input
@@ -869,6 +1052,8 @@ function App() {
     setIsEmailSending(true);
     setEmailError("");
     setEmailReply("");
+    setIsEmailEditing(false);
+    setOriginalEmailReply("");
 
     try {
       const response = await fetch(
@@ -904,12 +1089,65 @@ function App() {
       setEmailReply(data.reply);
       setEmailText("");
 
+      saveEmailConversation(
+        updatedHistory,
+        emailText.trim(),
+        data.reply
+      );
+
       await speakResponse(data.reply);
     } catch (err) {
       setEmailError(err.message || "Something went wrong.");
     } finally {
       setIsEmailSending(false);
     }
+  };
+
+  // Start editing email draft
+  const editEmail = () => {
+    setOriginalEmailReply(emailReply);
+    setIsEmailEditing(true);
+    setEmailError("");
+  };
+
+  // Save edited email draft and update saved conversation
+  const saveEmailEdit = () => {
+    if (!emailReply.trim()) {
+      setEmailError("The email draft cannot be empty.");
+      return;
+    }
+
+    const updatedHistory = [...emailHistory];
+    const lastAssistantIndex = updatedHistory
+      .map((message) => message.role)
+      .lastIndexOf("assistant");
+
+    if (lastAssistantIndex >= 0) {
+      updatedHistory[lastAssistantIndex] = {
+        ...updatedHistory[lastAssistantIndex],
+        content: emailReply,
+      };
+    }
+
+    setEmailHistory(updatedHistory);
+
+    saveEmailConversation(
+      updatedHistory,
+      updatedHistory.find((message) => message.role === "user")?.content || "",
+      emailReply
+    );
+
+    setIsEmailEditing(false);
+    setOriginalEmailReply("");
+    setEmailError("Email draft updated successfully.");
+  };
+
+  // Cancel email editing and restore original draft
+  const cancelEmailEdit = () => {
+    setEmailReply(originalEmailReply);
+    setOriginalEmailReply("");
+    setIsEmailEditing(false);
+    setEmailError("");
   };
 
   // Copy generated email
@@ -938,6 +1176,9 @@ function App() {
     setEmailHistory([]);
     setEmailError("");
     setIsEmailListening(false);
+    setIsEmailEditing(false);
+    setOriginalEmailReply("");
+    setActiveEmailConversationId(null);
   };
 
   return (
@@ -971,7 +1212,6 @@ function App() {
       </header>
 
       <main className="main-content">
-
         {/* Welcome section */}
         <section className="welcome">
           <p className="greeting">YOUR EVERYDAY VOICE ASSISTANT</p>
@@ -1452,53 +1692,69 @@ function App() {
               </button>
             </div>
 
+            {/* Complaint draft */}
             {complaintReply && (
-              <div className="transcript-box" style={{ marginTop: "22px" }}>
-                <h3>🤖 VoiceBridge AI</h3>
-                <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
-                  {complaintReply}
-                </p>
+              <div className="draft-box">
+                <h3>🤖 VoiceBridge AI Complaint Draft</h3>
 
-                <div
-                  style={{
-                    display: "flex",
-                    gap: "10px",
-                    flexWrap: "wrap",
-                    marginTop: "12px",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={copyComplaint}
-                    style={{
-                      padding: "10px 16px",
-                      border: "none",
-                      borderRadius: "8px",
-                      background: "#C65D83",
-                      color: "#ffffff",
-                      cursor: "pointer",
-                      fontWeight: "600",
-                    }}
-                  >
-                    📋 Copy complaint
-                  </button>
+                {isComplaintEditing ? (
+                  <>
+                    <textarea
+                      className="draft-editor"
+                      value={complaintReply}
+                      onChange={(event) =>
+                        setComplaintReply(event.target.value)
+                      }
+                      placeholder="Edit your complaint letter here..."
+                    />
 
-                  <button
-                    type="button"
-                    onClick={() => speakResponse(complaintReply)}
-                    style={{
-                      padding: "10px 16px",
-                      border: "1px solid #C65D83",
-                      borderRadius: "8px",
-                      background: "#ffffff",
-                      color: "#000000",
-                      cursor: "pointer",
-                      fontWeight: "600",
-                    }}
-                  >
-                    🔊 Listen again
-                  </button>
-                </div>
+                    <div className="draft-actions">
+                      <button
+                        type="button"
+                        onClick={saveComplaintEdit}
+                      >
+                        ✓ Save changes
+                      </button>
+
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={cancelComplaintEdit}
+                      >
+                        ✕ Cancel editing
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="draft-content">{complaintReply}</p>
+
+                    <div className="draft-actions">
+                      <button
+                        type="button"
+                        onClick={copyComplaint}
+                      >
+                        📋 Copy complaint
+                      </button>
+
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => speakResponse(complaintReply)}
+                      >
+                        🔊 Listen again
+                      </button>
+
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={editComplaint}
+                      >
+                        ✏️ Edit draft
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -1506,7 +1762,7 @@ function App() {
               <p
                 style={{
                   marginTop: "14px",
-                  color: complaintError.includes("copied successfully")
+                  color: complaintError.includes("successfully")
                     ? "#237a45"
                     : "#b42318",
                 }}
@@ -1710,55 +1966,69 @@ function App() {
               </button>
             </div>
 
-            {/* Generated email */}
+            {/* Generated email draft */}
             {emailReply && (
-              <div className="transcript-box" style={{ marginTop: "22px" }}>
+              <div className="draft-box">
                 <h3>🤖 VoiceBridge AI Email Draft</h3>
 
-                <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
-                  {emailReply}
-                </p>
+                {isEmailEditing ? (
+                  <>
+                    <textarea
+                      className="draft-editor"
+                      value={emailReply}
+                      onChange={(event) =>
+                        setEmailReply(event.target.value)
+                      }
+                      placeholder="Edit your email here..."
+                    />
 
-                <div
-                  style={{
-                    display: "flex",
-                    gap: "10px",
-                    flexWrap: "wrap",
-                    marginTop: "12px",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={copyEmail}
-                    style={{
-                      padding: "10px 16px",
-                      border: "none",
-                      borderRadius: "8px",
-                      background: "#C65D83",
-                      color: "#ffffff",
-                      cursor: "pointer",
-                      fontWeight: "600",
-                    }}
-                  >
-                    📋 Copy email
-                  </button>
+                    <div className="draft-actions">
+                      <button
+                        type="button"
+                        onClick={saveEmailEdit}
+                      >
+                        ✓ Save changes
+                      </button>
 
-                  <button
-                    type="button"
-                    onClick={() => speakResponse(emailReply)}
-                    style={{
-                      padding: "10px 16px",
-                      border: "1px solid #C65D83",
-                      borderRadius: "8px",
-                      background: "#ffffff",
-                      color: "#000000",
-                      cursor: "pointer",
-                      fontWeight: "600",
-                    }}
-                  >
-                    🔊 Listen again
-                  </button>
-                </div>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={cancelEmailEdit}
+                      >
+                        ✕ Cancel editing
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="draft-content">{emailReply}</p>
+
+                    <div className="draft-actions">
+                      <button
+                        type="button"
+                        onClick={copyEmail}
+                      >
+                        📋 Copy email
+                      </button>
+
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => speakResponse(emailReply)}
+                      >
+                        🔊 Listen again
+                      </button>
+
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={editEmail}
+                      >
+                        ✏️ Edit draft
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -1766,7 +2036,7 @@ function App() {
               <p
                 style={{
                   marginTop: "14px",
-                  color: emailError.includes("copied successfully")
+                  color: emailError.includes("successfully")
                     ? "#237a45"
                     : "#b42318",
                 }}
@@ -1774,6 +2044,106 @@ function App() {
                 {emailError}
               </p>
             )}
+
+            {/* Previous Email Conversations */}
+            <div
+              style={{
+                marginTop: "25px",
+                borderTop: "1px solid #f1d5df",
+                paddingTop: "18px",
+              }}
+            >
+              <h3 style={{ margin: "0 0 12px", color: "#000000" }}>
+                🗂️ Previous Email Conversations
+              </h3>
+
+              {savedEmailConversations.length === 0 ? (
+                <p style={{ color: "#888", fontSize: "14px" }}>
+                  Your saved email conversations will appear here.
+                </p>
+              ) : (
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "10px",
+                  }}
+                >
+                  {savedEmailConversations.map((conversation) => (
+                    <div
+                      key={conversation.id}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "10px",
+                        flexWrap: "wrap",
+                        padding: "12px",
+                        borderRadius: "10px",
+                        border:
+                          activeEmailConversationId === conversation.id
+                            ? "2px solid #C65D83"
+                            : "1px solid #f1d5df",
+                        background:
+                          activeEmailConversationId === conversation.id
+                            ? "#FFF0F5"
+                            : "#ffffff",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openSavedEmailConversation(conversation)
+                        }
+                        style={{
+                          flex: "1",
+                          minWidth: "180px",
+                          textAlign: "left",
+                          border: "none",
+                          background: "transparent",
+                          color: "#000000",
+                          cursor: "pointer",
+                          padding: "4px",
+                        }}
+                      >
+                        <strong style={{ display: "block" }}>
+                          {conversation.title || "Untitled email"}
+                        </strong>
+
+                        <span style={{ fontSize: "12px", color: "#777" }}>
+                          {Array.isArray(conversation.messages)
+                            ? `${conversation.messages.length} messages`
+                            : "Saved email conversation"}
+                          {conversation.updatedAt
+                            ? ` · ${new Date(
+                                conversation.updatedAt
+                              ).toLocaleString()}`
+                            : ""}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          deleteSavedEmailConversation(conversation.id)
+                        }
+                        aria-label="Delete saved email conversation"
+                        style={{
+                          border: "1px solid #e7a7ba",
+                          borderRadius: "8px",
+                          padding: "7px 10px",
+                          background: "#ffffff",
+                          color: "#9f294f",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
@@ -1877,7 +2247,7 @@ function App() {
             </div>
           )}
 
-          {/* Previously saved conversations */}
+          {/* Previously saved general conversations */}
           <div
             style={{
               marginTop: "25px",
@@ -1945,7 +2315,9 @@ function App() {
                           ? `${conversation.messages.length} messages`
                           : "Saved conversation"}
                         {conversation.updatedAt
-                          ? ` · ${new Date(conversation.updatedAt).toLocaleString()}`
+                          ? ` · ${new Date(
+                              conversation.updatedAt
+                            ).toLocaleString()}`
                           : ""}
                       </span>
                     </button>
